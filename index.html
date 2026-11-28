@@ -172,7 +172,17 @@ svg.lnk .ln{fill:none;stroke:#c9a227;stroke-width:2}svg.lnk .ln.me{stroke:var(--
 .whostate{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:99px;margin-top:6px}.whostate.w{background:#e8f0fe;color:#174ea6}.whostate.l{background:#fff1e0;color:#8a4b00}
 .whorow{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}.whord{font-size:12px;color:var(--sub);min-width:96px}.wwin{color:var(--ok)}.wlose{color:var(--red)}.wbye{color:var(--sub)}
 .startbtn:disabled{background:#c5c9d0;color:#fff;opacity:1}
-.djrow{align-items:flex-start}.djrow .x2{flex-shrink:0}.djsame{font-size:12px;color:var(--ok);margin-top:3px;font-weight:500}
+
+
+/* 赤コーナー・青コーナー */
+.pl.red{background:#fdecec;border-color:#f3b9b9}.pl.blue{background:#e8f0fd;border-color:#b6cdf3}
+.pl.tap.red{border-color:#e7a0a0}.pl.tap.blue{border-color:#9dbbee}
+.pl.tap.red:active{background:#f9d4d4;border-color:#c62828}.pl.tap.blue:active{background:#d2e2fb;border-color:#1f5fbf}
+.cn{display:block;font-size:11px;font-weight:700;letter-spacing:.04em;margin-bottom:2px}.cn.red{color:#c62828}.cn.blue{color:#1f5fbf}
+.dt{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:1px}.dt.red{background:#d32f2f}.dt.blue{background:#1f5fbf}
+/* これからのクラス・あなたの試合 */
+.fc{text-align:right;font-weight:700;white-space:nowrap}.fc small{display:block;font-size:11px;color:var(--sub);font-weight:500}
+.mystat2{border:2px solid var(--navy)}.myrow{padding:8px 2px;border-top:1px solid var(--line)}.myrow:first-of-type{border-top:0}.myrow>div:nth-child(2){font-size:17px;margin:2px 0}
 </style></head><body><div id="app"></div><div id="toastbox"></div><script>
 // ===== トーナメントの計算部分（全員の画面で同じ結果になるように、操作の記録から毎回計算し直す） =====
 const TABLES = 4;   // 台は最大4台（使う台の数は S.ntab。ふだんは3台、本部が試合開始の前に4台にもできる）
@@ -184,7 +194,7 @@ const TNAME = ["Ⅰの台","Ⅱの台","Ⅲの台","Ⅳの台"];
 const CLS_ORDER = ["C-75","C+75","B","A","S-75","S+75"];
 // 左を全部先に → そのあと右
 const DEFAULT_ORDER = [...CLS_ORDER.map(c => c + "_L"), ...CLS_ORDER.map(c => c + "_R")];
-const POOL = { W: "本戦", L: "敗者復活戦", F: "決勝", F2: "決勝 2試合目" };
+const POOL = { W: "本戦", L: "敗者復活戦", SF: "セミファイナル", F: "決勝", F2: "決勝 2試合目" };
 
 function clsLabel(c){ const x = CLS.find(v => v[0] === c); return x ? x[1] : c; }
 function armLabel(a){ return a === "R" ? "右" : a === "L" ? "左" : a; }
@@ -197,10 +207,10 @@ function pk(a, b){ return a < b ? a + "|" + b : b + "|" + a; }
 
 function freshState(){
   const S = { players: {}, br: {}, m: [], tables: Array(TABLES).fill(null), started: false, finals: false, lastEnd: {}, finalOrder: [] };
-  KEYS.forEach(k => S.br[k] = { k, ent: {}, elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, champ: null, second: null, third: null, hasF: false });
+  KEYS.forEach(k => S.br[k] = { k, ent: {}, elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, semiReady: false, hasSF: false, champ: null, second: null, third: null, hasF: false });
   S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.autoAssign = false; S.idle = Array(TABLES).fill(0); S.soloAck = {};
   S.ntab = 3;   // 使う台の数
-  S.dojoPairs = [];   // 本部が「同じ道場」とまとめた組
+  S.semi = false;   // セミファイナルを分けるか（試合開始の前に本部が決める）
   return S;
 }
 
@@ -244,13 +254,8 @@ function dojoKey(d){
     for (const w of DOJO_WORDS){ if (s.length > w.length && s.endsWith(w)){ s = s.slice(0, -w.length); changed = true; } if (s.length > w.length && s.startsWith(w)){ s = s.slice(w.length); changed = true; } } }
   return s || base;
 }
-// 本部のまとめも入れた「道場のまとまり」を返す関数を作る（同じまとまりなら同じ道場とみなす）
-function dojoGroupFn(S){
-  const par = {};
-  const f = x => { while (par[x] !== undefined && par[x] !== x) x = par[x]; return x; };
-  (S.dojoPairs || []).forEach(p => { const ra = f(p.a), rb = f(p.b); if (ra !== rb){ if (ra < rb) par[rb] = ra; else par[ra] = rb; } });
-  return d => { const k = dojoKey(d); return k ? f(k) : ""; };
-}
+// 道場のまとまりを返す関数（同じまとまりなら同じ道場とみなす）
+function dojoGroupFn(S){ return d => dojoKey(d); }
 function needWeigh(p){ return p.keys.some(k => k.startsWith("S-75_") || k.startsWith("C-75_")); }
 function entryOK(p){ return !!p.paid && (!needWeigh(p) || p.weighed); }
 // 試合開始のあとに受付が終わった人：まだ始まっていないクラスなら入れる
@@ -267,7 +272,7 @@ function begun(S, k){ const b = S.br[k]; return !!b.hasF || S.m.some(m => m.k ==
 function rebuild(S, k){
   const b = S.br[k];
   S.m.forEach(m => { if (m.k === k && m.st === "q") m.st = "x"; });
-  Object.assign(b, { elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, champ: null, second: null, third: null, hasF: false });
+  Object.assign(b, { elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, semiReady: false, hasSF: false, champ: null, second: null, third: null, hasF: false });
   Object.keys(b.ent).forEach(p => { b.ent[p] = { losses: 0, byes: 0, out: false, wd: false }; });
 }
 // 腕ごとのクラス（ダブルエントリーなら2つ以上）
@@ -365,19 +370,13 @@ function apply(S, ev){
     case "soloack": S.soloAck[ev.k] = true; break;
     // 使う台の数（3台か4台）。試合中でも変えられる
     // 減らしたとき：なくなる台でやっている試合はそのまま最後まで。そのあとは新しい試合を入れない。入っていたクラスは「順番待ち」に戻す
+    // セミファイナルを分けるか。試合開始の前だけ変えられる
+    case "semi": if (!S.started) S.semi = !!ev.on; break;
     case "tables": {
       const n = ev.n; if (n !== 3 && n !== 4) return;
       if (n < S.ntab) for (let i = n; i < TABLES; i++){ S.claim[i] = null; S.tableKey[i] = null; }
       S.ntab = n; break;
     }
-    // 本部が「この2つは同じ道場」とまとめる／まとめを取り消す（次に作る組み合わせから効く）
-    case "dojomerge": {
-      const a = dojoKey(ev.a), b = dojoKey(ev.b); if (!a || !b || a === b) return;
-      S.dojoPairs = S.dojoPairs.filter(p => pk(p.a, p.b) !== pk(a, b));
-      S.dojoPairs.push({ a, b, na: String(ev.a).slice(0, 30), nb: String(ev.b).slice(0, 30) });
-      break;
-    }
-    case "dojounmerge": { const a = dojoKey(ev.a), b = dojoKey(ev.b); S.dojoPairs = S.dojoPairs.filter(p => pk(p.a, p.b) !== pk(a, b)); break; }
     case "pay": { const p = S.players[ev.pid]; if (!p) return; p.paid = ev.method === "paypay" ? "paypay" : "cash"; lateJoin(S, ev.pid); break; }
     case "unpay": { const p = S.players[ev.pid]; if (!p || (S.started && !p.excluded)) return; p.paid = null; break; }
     case "weigh": { const p = S.players[ev.pid]; if (!p) return; p.weighed = true; lateJoin(S, ev.pid); break; }
@@ -416,6 +415,7 @@ function apply(S, ev){
         if (!e.out){ e.losses = 2; e.out = true; if (b.elimRd[ev.pid] == null) b.elimRd[ev.pid] = e.losses && b.rounds.L.length ? b.rounds.L.length - 1 : -1; }
         if (!b.elim.includes(ev.pid) && b.champ !== ev.pid && b.second !== ev.pid) b.elim.push(ev.pid);
         if (b.ready && !b.hasF){ b.ready = false; b.third = null; }
+        if (b.semiReady && !b.hasSF) b.semiReady = false;
       });
       break;
     }
@@ -434,6 +434,10 @@ function finish(S, m, w, t, wd){
   if (m.pool === "W" || m.pool === "L"){
     el.losses = wd ? 2 : el.losses + 1;
     if (el.losses >= 2 && !el.out){ el.out = true; b.elim.push(l); b.elimRd[l] = m.pool === "L" ? m.rd : -1; }
+  } else if (m.pool === "SF"){
+    // セミファイナル：負けた人は2敗目で終わり（3位）。勝った人が決勝へ
+    el.losses = 2; el.out = true; b.elim.push(l); b.elimRd[l] = b.rounds.L.length;
+    b.semiReady = false;
   } else {
     if (m.pool === "F" && !wd && el.losses === 0 && ew.losses === 1){
       el.losses = 1;
@@ -468,9 +472,19 @@ function post(S, ev){
   const rng = rngFrom(hstr(String(ev.id)));
   KEYS.forEach(k => pair(S, S.br[k], rng, ev.t));
   if (S.finals){
+    // セミファイナルを分けるとき：先に全クラスのセミファイナル、全部終わってから決勝
     KEYS.forEach(k => {
       const b = S.br[k];
-      if (b.ready && !b.hasF && !b.champ){
+      if (b.semiReady && !b.hasSF){
+        const two = Object.keys(b.ent).filter(p => !b.ent[p].out && b.ent[p].losses === 1);
+        const nm = { id: S.m.length, k, pool: "SF", a: two[0], b: two[1], st: "q", table: null, w: null, t0: ev.t };
+        S.m.push(nm); S.finalOrder.push(nm.id); b.hasSF = true;
+      }
+    });
+    const semiLeft = S.m.some(m => m.pool === "SF" && m.st !== "d" && m.st !== "x");
+    KEYS.forEach(k => {
+      const b = S.br[k];
+      if (!semiLeft && b.ready && !b.hasF && !b.champ){
         const alive = Object.keys(b.ent).filter(p => !b.ent[p].out);
         alive.sort((x, y) => b.ent[x].losses - b.ent[y].losses);
         const nm = { id: S.m.length, k, pool: "F", a: alive[0], b: alive[1], st: "q", table: null, w: null, t0: ev.t };
@@ -482,7 +496,7 @@ function post(S, ev){
 }
 
 function pair(S, b, rng, t){
-  if (b.champ || b.ready) return;
+  if (b.champ || b.ready || b.semiReady) return;
   const ids = Object.keys(b.ent); if (!ids.length) return;
   const alive = ids.filter(p => !b.ent[p].out);
   const W = alive.filter(p => b.ent[p].losses === 0);
@@ -500,6 +514,8 @@ function pair(S, b, rng, t){
     if (alive.length === 2 && W.length <= 1){
       b.ready = true; b.third = b.elim[b.elim.length - 1] || null; return;
     }
+    // セミファイナルを分けるとき：負けなし1人と1敗2人が残ったら、予選はここまで（1敗2人の試合がセミファイナル）
+    if (S.semi && alive.length === 3 && W.length === 1 && L.length === 2 && !b.hasSF){ b.semiReady = true; return; }
     if (!alive.length) return;
   }
   if (!aW && W.length >= 2) makeRound(S, b, W, "W", rng, t);
@@ -567,7 +583,6 @@ function makeRound(S, b, ids, pool, rng, t){
     pool2 = pool2.filter(p => p !== byeP);
   }
   // 組み合わせの「よくなさ」：同じ道場どうし（3点）・前に当たった人どうし（2点）。これが一番小さい組み方を選ぶ
-  // 同じ道場かどうかは、本部の「同じ道場」のまとめも入れて判断する
   const grp = dojoGroupFn(S);
   const dj = p => grp(S.players[p] && S.players[p].dojo);
   const pc = (x, y) => (dj(x) && dj(x) === dj(y) ? 3 : 0) + (b.played[pk(x, y)] ? 2 : 0);
@@ -615,7 +630,7 @@ function makeRound(S, b, ids, pool, rng, t){
   R.push(round);
 }
 
-function prelimDone(b){ return b.ready || !!b.champ || !Object.keys(b.ent).length; }
+function prelimDone(b){ return b.ready || b.semiReady || !!b.champ || !Object.keys(b.ent).length; }
 function used(S, k){ return Object.keys(S.br[k].ent).length > 0; }
 function otherArm(k){ const i = k.lastIndexOf("_"); return k.slice(0, i) + "_" + (k.slice(i + 1) === "R" ? "L" : "R"); }
 // このトーナメントを始めてよいか：右は同じクラスの左が終わってから。同じクラスの右と左は同時にやらない
@@ -678,6 +693,103 @@ function tableQueue(S, i){
   return S.m.filter(m => m.k === k && m.st === "q" && (m.pool === "W" || m.pool === "L"))
     .sort((x, y) => waitKey(S, x) - waitKey(S, y) || x.id - y.id);
 }
+// ===== 表示用の計算（組み合わせや結果には使わない） =====
+// 予選の残り試合数の目安：予選は「負けなし1人と1敗1人」が残るまで。1試合で1敗ずつ増えるので、
+// 残っている人の「あと負けられる数」の合計から、決勝に残る2人の分を引いた数になる
+function remainingPrelim(S, k){
+  const b = S.br[k]; if (!b || prelimDone(b)) return 0;
+  const alive = Object.keys(b.ent).filter(p => !b.ent[p].out);
+  if (alive.length <= 1) return 0;
+  const room = alive.reduce((t, p) => t + (2 - b.ent[p].losses), 0);
+  const hasW = alive.some(p => b.ent[p].losses === 0);
+  // セミファイナルを分けるときは、予選が1試合少ない
+  const keep = hasW ? (S.semi && alive.length >= 3 ? 4 : 3) : 2;
+  return Math.max(0, room - keep);
+}
+// 赤コーナーの人。予選は赤が少ない（青が多い）人を赤に（同じなら前の試合で青だった人、それも同じなら左の人）
+// 決勝は無敗の人が赤。決勝2試合目はコートチェンジで入れ替え
+function cornerRed(S, m){
+  if (!S._red) S._red = {};
+  if (S._red[m.id] !== undefined) return S._red[m.id];
+  let r;
+  if (m.pool === "F") r = m.a;
+  else if (m.pool === "F2") r = m.b;
+  else {
+    const hist = p => S.m.filter(x => x.id < m.id && x.k === m.k && x.st !== "x" && (x.pool === "W" || x.pool === "L") && (x.a === p || x.b === p));
+    const ha = hist(m.a), hb = hist(m.b);
+    // 赤の回数から青の回数を引いた数（多いほど赤が多い）
+    const ca = ha.reduce((t, x) => t + (cornerRed(S, x) === m.a ? 1 : -1), 0), cb = hb.reduce((t, x) => t + (cornerRed(S, x) === m.b ? 1 : -1), 0);
+    if (ca !== cb) r = ca < cb ? m.a : m.b;
+    else {
+      const la = ha.length ? cornerRed(S, ha[ha.length - 1]) === m.a : null, lb = hb.length ? cornerRed(S, hb[hb.length - 1]) === m.b : null;
+      if (la === true && lb !== true) r = m.b;
+      else if (lb === true && la !== true) r = m.a;
+      else r = m.a;
+    }
+  }
+  S._red[m.id] = r; return r;
+}
+// 1試合にかかる時間の目安（台ごとの、続けて終わった試合の間かくの真ん中の値）。わからないときは3分
+function avgMatchMs(S){
+  const gaps = [];
+  for (let i = 0; i < TABLES; i++){
+    const te = S.m.filter(m => m.st === "d" && m.table === i && !m.wd && (m.pool === "W" || m.pool === "L") && m.te).map(m => +m.te).sort((a, b) => a - b);
+    for (let j = 1; j < te.length; j++){ const g = te[j] - te[j - 1]; if (g > 20000 && g < 15 * 60000) gaps.push(g); }
+  }
+  if (gaps.length < 3) return 180000;
+  gaps.sort((a, b) => a - b);
+  return Math.min(10 * 60000, Math.max(60000, gaps[Math.floor(gaps.length / 2)]));
+}
+// まだ始まっていないクラスが、あと何試合くらいで始まるか（台ごとに、残りの試合数を順番に積み上げて計算する）
+function forecast(S){
+  if (!S.started) return [];
+  const busyUntil = [], running = {};
+  for (let i = 0; i < S.ntab; i++){
+    const k = S.claim[i] || S.tableKey[i];
+    const r = k && used(S, k) && !prelimDone(S.br[k]) ? remainingPrelim(S, k) : 0;
+    busyUntil.push(r); if (r && k) running[k] = r;
+  }
+  const wait = S.order.filter(k => used(S, k) && !prelimDone(S.br[k]) && !running[k] && !S.tableKey.includes(k) && !S.claim.includes(k));
+  const done = {}; Object.keys(running).forEach(k => { done[k] = running[k]; });
+  const out = [];
+  const total = k => { const n = Object.keys(S.br[k].ent).length; return Math.max(0, 2 * n - (S.semi && n >= 3 ? 4 : 3)); };
+  let rest = wait.slice(), guard = 0;
+  while (rest.length && guard++ < 100){
+    // いちばん早く空く台
+    let ti = 0; for (let i = 1; i < busyUntil.length; i++) if (busyUntil[i] < busyUntil[ti]) ti = i;
+    const t = busyUntil[ti];
+    // 始めてよいクラス：右は同じクラスの左が終わってから（このとき同時にやらない）
+    const ok = k => {
+      const o = otherArm(k);
+      if (!used(S, o) || prelimDone(S.br[o])) return true;
+      if (k.endsWith("_R")) return done[o] != null && done[o] <= t;   // 右は、同じクラスの左が終わってから
+      return !(done[o] != null && done[o] > t);                          // 同じクラスの右と左は同時にやらない
+    };
+    const k = rest.find(ok);
+    if (!k){ const later = busyUntil.filter(x => x > t); busyUntil[ti] = later.length ? Math.min(...later) : t + 1; continue; }
+    out.push({ k, after: t, table: ti });
+    busyUntil[ti] = t + total(k); done[k] = busyUntil[ti];
+    rest = rest.filter(x => x !== k);
+  }
+  return out;
+}
+// 選手ごとの、自分の番まであと何試合か（同じ台の待ち順から数える）
+function myTurn(S, k, p){
+  const b = S.br[k]; if (!b || !b.ent[p]) return null;
+  const e = b.ent[p];
+  if (b.champ === p) return { st: "champ" };
+  if (e.out) return { st: "out" };
+  if (b.semiReady && e.losses === 1) return { st: "semi" };
+  if (prelimDone(b)) return { st: "final" };
+  const mine = S.m.find(m => m.k === k && (m.st === "p" || m.st === "q") && (m.pool === "W" || m.pool === "L") && (m.a === p || m.b === p));
+  if (!mine) return { st: begun(S, k) || S.tableKey.includes(k) ? "pair" : "notyet" };
+  if (mine.st === "p") return { st: "now", m: mine, table: mine.table };
+  const ti = S.tableKey.indexOf(k);
+  if (ti < 0) return { st: "notyet", m: mine };
+  const q = tableQueue(S, ti);
+  const idx = q.findIndex(m => m.id === mine.id);
+  return { st: "wait", m: mine, table: ti, ahead: idx + (S.tables[ti] != null ? 1 : 0) };
+}
 // 順位：まだ残っている人より下、同じ回戦で負けた人どうしは同率
 function rankOf(S, b, p){
   if (b.champ === p) return { r: 1, tie: false };
@@ -698,7 +810,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "11月26日 10:30";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "11月29日 01:59";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: KEYS[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -882,8 +994,7 @@ function evLabel(ev){
     case "fix": return "結果の修正";
     case "withdraw": return "「" + nm(ev.pid) + "」の棄権";
     case "order": return "クラスの順番の変更";
-    case "dojomerge": return "道場名のまとめ";
-    case "dojounmerge": return "道場名のまとめの取り消し";
+    case "semi": return "セミファイナルの分け方の変更";
     case "reset": return "全部リセット";
   }
   return "";
@@ -939,7 +1050,7 @@ function soloPanel(ks){
 }
 function tabs(){
   let t;
-  if (ui.role === "entrant") t = [["self", "出場登録<small>Entry</small>"], ["class", "トーナメント表"]];
+  if (ui.role === "entrant") t = [["self", "出場登録<small>Entry</small>"], ["match", "試合"], ["class", "トーナメント表"]];
   else if (isDesk()) t = [["desk", TNAME[ui.desk]], ["class", "トーナメント表"]];
   else if (isAdmin()) t = [["entry","出場登録<small>Entry</small>"],["match","試合入力"],["class","トーナメント表"]];
   else t = [["entry","出場者"],["match","試合"],["class","トーナメント表"]];
@@ -952,12 +1063,17 @@ function poolBadge(p){ return `<span class="pb pb-${p}">${POOL[p]}</span>`; }
 
 function matchCard(m, title){
   const can = canInput(m);
-  const side = p => can
-    ? `<button class="pl tap" data-a="pick" data-mid="${m.id}" data-w="${p}">${nm(p, m.k)}${rec(m.k, p)}<small>勝ちならタップ</small></button>`
-    : `<div class="pl">${nm(p, m.k)}${rec(m.k, p)}</div>`;
+  // 赤コーナーを左、青コーナーを右に出す
+  const red = cornerRed(S, m), blue = red === m.a ? m.b : m.a;
+  const side = (p, c) => { const tag = `<span class="cn ${c}">${c === "red" ? "赤コーナー" : "青コーナー"}</span>`;
+    return can
+    ? `<button class="pl tap ${c}" data-a="pick" data-mid="${m.id}" data-w="${p}">${tag}${nm(p, m.k)}${rec(m.k, p)}<small>勝ちならタップ</small></button>`
+    : `<div class="pl ${c}">${tag}${nm(p, m.k)}${rec(m.k, p)}</div>`; };
   return `<div class="mc"><div class="mh"><b>${title}</b><span>${esc(keyLabel(m.k))}</span>${poolBadge(m.pool)}</div>
-    <div class="vs">${side(m.a)}<span class="v">VS</span>${side(m.b)}</div></div>`;
+    <div class="vs">${side(red, "red")}<span class="v">VS</span>${side(blue, "blue")}</div></div>`;
 }
+// 次の試合などの「赤 vs 青」の短い表示
+function vsTxt(m){ const r = cornerRed(S, m), b = r === m.a ? m.b : m.a; return `<i class="dt red"></i>${nm(r, m.k)} vs <i class="dt blue"></i>${nm(b, m.k)}`; }
 
 // ---------- 最初の画面：役割を選ぶ ----------
 function viewRole(){
@@ -1056,7 +1172,7 @@ function viewDesk(){
     else if (mid != null) h += `<div class="card center"><p class="big">前のクラスの試合が残っています</p><p class="sub">${esc(keyLabel(S.m[mid].k))}の試合が終わると、${esc(keyLabel(k))}が始まります。</p></div>`;
     else h += `<div class="card center"><p class="big">次の試合を待っています</p>${waitReason(i, k)}</div>`;
     const q = tableQueue(S, i).filter(m => m.k === k);
-    if (q.length) h += `<div class="card"><div class="lbl">この台の次の試合</div>${q.slice(0, 3).map((m, j) => `<div class="row"><span class="n">${j + 1}</span><span class="grow">${nm(m.a, m.k)} vs ${nm(m.b, m.k)}</span><span class="sm">${POOL[m.pool]}</span></div>`).join("")}</div>`;
+    if (q.length) h += `<div class="card"><div class="lbl">この台の次の試合</div>${q.slice(0, 3).map((m, j) => `<div class="row"><span class="n">${j + 1}</span><span class="grow">${vsTxt(m)}</span><span class="sm">${POOL[m.pool]}</span></div>`).join("")}</div>`;
   }
   const done = S.m.filter(m => m.st === "d" && m.table === i && (m.pool === "W" || m.pool === "L")).sort((x, y) => (y.te || 0) - (x.te || 0)).slice(0, 6);
   if (done.length) h += `<div class="card"><div class="lbl">この台の最近の結果（まちがえたら「修正する」）</div>${done.map(m => resultRow(m, true)).join("")}</div>`;
@@ -1266,41 +1382,45 @@ function viewMatch(){
   }
   // 決勝
   const oi = k => S.order.indexOf(k);
-  const fins = S.finalOrder.map(i => S.m[i]).sort((x, y) => oi(x.k) - oi(y.k) || x.id - y.id);
+  // セミファイナルを先に、そのあと決勝（どちらもクラスの順番どおり）
+  const fins = S.finalOrder.map(i => S.m[i]).filter(m => m.st !== "x").sort((x, y) => (x.pool === "SF" ? 0 : 1) - (y.pool === "SF" ? 0 : 1) || oi(x.k) - oi(y.k) || x.id - y.id);
   const curF = fins.find(m => m.st !== "d");
   if (S.finals){
-    h += `<h2>決勝</h2>`;
-    if (curF) h += matchCard(curF, "いまの決勝");
+    h += `<h2>${S.semi ? "セミファイナル・決勝" : "決勝"}</h2>`;
+    if (curF) h += matchCard(curF, curF.pool === "SF" ? "いまのセミファイナル" : "いまの決勝");
     else if (fins.length) h += `<div class="card center sub">決勝待ちの試合はありません</div>`;
     const waitF = fins.filter(m => m.st !== "d" && m !== curF);
-    if (waitF.length) h += `<div class="card"><div class="lbl">このあとの決勝</div>${waitF.map(m => `<div class="row"><span>${esc(keyLabel(m.k))}</span><span>${nm(m.a, m.k)} vs ${nm(m.b, m.k)}</span></div>`).join("")}</div>`;
+    if (waitF.length) h += `<div class="card"><div class="lbl">このあとの試合</div>${waitF.map(m => `<div class="row"><span class="grow">${esc(keyLabel(m.k))}<br><span class="sm">${POOL[m.pool]}</span></span><span>${vsTxt(m)}</span></div>`).join("")}</div>`;
+    if (S.semi && fins.some(m => m.pool === "SF" && m.st !== "d")) h += `<div class="card center sub">全クラスのセミファイナルが終わると、決勝が出ます。</div>`;
   }
   // 台（クラスごとに担当）
   const anyPrelim = KEYS.some(k => Object.keys(S.br[k].ent).length && !prelimDone(S.br[k]));
+  if (!isAdmin()) h += myStatus();
   if (anyPrelim){
     h += `<h2>予選</h2>`;
-    // 選手・観客の画面では、いま試合をしている台だけ出す
-    if (!isAdmin() && !S.tables.some(x => x != null)) h += `<div class="card center sub">いま試合中の台はありません。次の試合が始まるまでお待ちください。</div>`;
+    // 選手・観客の画面も、運営と同じように全部の台を出す（見るだけ）
     for (let i = 0; i < TABLES; i++){
       if (i >= S.ntab && S.tables[i] == null) continue;   // 使わない台（試合が残っているときだけ出す）
       const mid = S.tables[i], c = S.tableKey[i];
-      if (!isAdmin() && mid == null) continue;
-      h += `<div class="tg"><div class="th"><b>${TNAME[i]}</b>${i >= S.ntab ? `<span class="sm red">この試合で終わり</span>` : ""}${c ? `<span class="tk">${esc(keyLabel(c))}</span>` : `<span class="sm">${isAdmin() ? "クラス未選択" : "準備中"}</span>`}${isAdmin() ? `<button class="x2 thb" data-a="hqpick" data-v="${i}">クラスを選ぶ</button>` : ""}</div>`;
+      const left = c && !prelimDone(S.br[c]) ? remainingPrelim(S, c) : 0;
+      h += `<div class="tg"><div class="th"><b>${TNAME[i]}</b>${i >= S.ntab ? `<span class="sm red">この試合で終わり</span>` : ""}${c ? `<span class="tk">${esc(keyLabel(c))}</span>` : `<span class="sm">${isAdmin() ? "クラス未選択" : "準備中"}</span>`}${left ? `<span class="sm">あと約${left}試合</span>` : ""}${isAdmin() ? `<button class="x2 thb" data-a="hqpick" data-v="${i}">クラスを選ぶ</button>` : ""}</div>`;
       h += mid == null ? `<div class="mc empty"><div class="sub center" style="padding-top:12px">${isAdmin() ? "空き" : "次の試合の準備中"}</div>${c && !prelimDone(S.br[c]) ? `<div class="center" style="padding:0 12px">${waitReason(i, c)}</div>` : ""}</div>` : matchCard(S.m[mid], "いまの試合");
       const q = tableQueue(S, i);
-      if (q.length) h += `<div class="nx"><span class="sm">次</span>${q.slice(0, 2).map(m => `<span>${nm(m.a, m.k)} vs ${nm(m.b, m.k)}<small>${esc(keyLabel(m.k))}・${POOL[m.pool]}</small></span>`).join("")}</div>`;
+      if (q.length) h += `<div class="nx"><span class="sm">次</span>${q.slice(0, 2).map(m => `<span>${vsTxt(m)}<small>${esc(keyLabel(m.k))}・${POOL[m.pool]}</small></span>`).join("")}</div>`;
       h += `</div>`;
     }
+    h += forecastCard();
   }
   // 決勝開始ボタン
   const used = KEYS.filter(k => Object.keys(S.br[k].ent).length);
-  const rd = used.filter(k => S.br[k].ready || S.br[k].champ).length;
+  const rd = used.filter(k => prelimDone(S.br[k])).length;
   if (!S.finals){
     // 決勝は、全クラスの予選が終わってから
     const allDone = used.length && rd === used.length;
     h += `<div class="card center"><p>予選が終わったクラス：${rd} / ${used.length} クラス</p>
-      ${isAdmin() ? (allDone ? `<button class="btn main" data-a="finals">決勝を始める</button>`
-        : `<button class="btn main" disabled>決勝を始める</button><p class="sub">全クラスの予選が終わると押せるようになります（あと${used.length - rd}クラス）。</p>`) : ""}</div>`;
+      ${isAdmin() ? (allDone ? `<button class="btn main" data-a="finals">${S.semi ? "セミファイナルを始める" : "決勝を始める"}</button>`
+        : `<button class="btn main" disabled>${S.semi ? "セミファイナルを始める" : "決勝を始める"}</button><p class="sub">全クラスの予選が終わると押せるようになります（あと${used.length - rd}クラス）。</p>`) : ""}
+      ${S.semi ? `<p class="sub">この大会は、セミファイナルを分けています（全クラスのセミファイナル → 全クラスの決勝）。</p>` : ""}</div>`;
   }
   if (isAdmin()){
     const done = S.m.filter(m => m.st === "d").sort((x, y) => (y.te || 0) - (x.te || 0)).slice(0, 8);
@@ -1316,6 +1436,36 @@ function viewMatch(){
   return h;
 }
 
+// 時刻の目安（「14時20分ごろ」）
+function clockAfter(n){ const t = new Date(Date.now() + n * avgMatchMs(S)); const mm = Math.round(t.getMinutes() / 5) * 5; const d = new Date(t); d.setMinutes(mm, 0, 0); return d.getHours() + "時" + String(d.getMinutes()).padStart(2, "0") + "分ごろ"; }
+// まだ始まっていないクラスの、始まる時間の目安
+function forecastCard(){
+  const f = forecast(S); if (!f.length) return "";
+  return `<div class="card"><div class="lbl">これからのクラス（始まる時間の目安）</div>${f.map(x => `<div class="row"><span class="grow"><b>${esc(keyLabel(x.k))}</b></span><span class="fc">${x.after ? clockAfter(x.after) : "まもなく"}</span></div>`).join("")}
+    <div class="sub" style="margin-top:6px">いま試合中のクラスの残りの試合数から計算した目安です。試合が終わるたびに計算し直します。早くなることもあるので、少し前には会場の近くにいてください。</div></div>`;
+}
+// この端末で登録した選手の「自分の番」
+function myStatus(){
+  const mine = (ui.my || []).filter(p => S.players[p] && S.players[p].keys.length);
+  if (!mine.length) return "";
+  const f = forecast(S);
+  const rows = [];
+  mine.forEach(p => S.players[p].keys.forEach(k => {
+    const t = myTurn(S, k, p); if (!t) return;
+    let msg;
+    if (t.st === "now") msg = `<b class="red">いま${TNAME[t.table]}で試合中</b>（あなたは${cornerRed(S, t.m) === p ? "赤コーナー" : "青コーナー"}）`;
+    else if (t.st === "wait") msg = t.ahead <= 0 ? `<b class="red">次はあなたの番です</b>（${TNAME[t.table]}）` : `<b>${TNAME[t.table]}で、あと${t.ahead}試合であなたの番です</b>`;
+    else if (t.st === "pair") msg = "前の試合が終わったら、次の相手が決まります";
+    else if (t.st === "notyet"){ const x = f.find(y => y.k === k); msg = x ? (x.after ? `まだ始まっていません。${clockAfter(x.after)}に始まる目安です` : "まもなく始まります") : "まだ始まっていません"; }
+    else if (t.st === "semi") msg = "予選は終わりました。セミファイナルに出ます（全クラスの予選のあとにまとめて行います）";
+    else if (t.st === "final") msg = "予選は終わりました（決勝は最後にまとめて行います）";
+    else if (t.st === "champ") msg = "優勝です。おめでとうございます！";
+    else return;
+    const opp = t.m && t.st !== "now" ? `<div class="sm">次の相手：${nm(t.m.a === p ? t.m.b : t.m.a, k)} さん（あなたは${cornerRed(S, t.m) === p ? "赤コーナー" : "青コーナー"}）</div>` : "";
+    rows.push(`<div class="myrow"><div class="sm">${rubyName(S.players[p], true)} さん・${esc(keyLabel(k))}</div><div>${msg}</div>${opp}</div>`);
+  }));
+  return rows.length ? `<div class="card mystat2"><div class="lbl">あなたの試合</div>${rows.join("")}</div>` : "";
+}
 // ---------- 大会の結果を書き出す ----------
 function plainName(p){ const pl = S.players[p]; return pl ? pl.full + (pl.dojo ? "（" + pl.dojo + "）" : "") : "?"; }
 function resultsText(all){
@@ -1343,6 +1493,8 @@ function statusOf(b){
   if (b.champ) return ["done", "終了"];
   if (b.hasF) return ["fin", "決勝"];
   if (b.ready) return ["ready", "決勝待ち"];
+  if (b.hasSF) return ["fin", "セミファイナル"];
+  if (b.semiReady) return ["ready", "セミファイナル待ち"];
   if (!S.started) return ["none", "受付中"];
   return begun(S, b.k) ? ["go", "予選中"] : ["none", "順番待ち"];
 }
@@ -1361,9 +1513,9 @@ function viewClassBody(){
   if (!S.started){ return h + `<div class="card sub center">試合が始まるとトーナメント表が出ます。</div>`; }
   h += `<div class="brnote">次の相手は、前の試合が終わってから決まります（同じ道場の人や、一度当たった人とは、なるべく当たらないようにするため）</div>`;
   h += whoPanel(b) + bracketView(b, "W") + bracketView(b, "L");
-  const fins = S.m.filter(m => m.k === b.k && (m.pool === "F" || m.pool === "F2"));
-  if (fins.length || b.ready){
-    h += `<div class="card"><div class="lbl">決勝</div><div class="bk"><div class="col"><div class="its">${fins.map(m => box(m)).join("") || '<div class="sub">決勝待ち（最後にまとめて行います）</div>'}</div></div></div>
+  const fins = S.m.filter(m => m.k === b.k && (m.pool === "SF" || m.pool === "F" || m.pool === "F2") && m.st !== "x");
+  if (fins.length || b.ready || b.semiReady){
+    h += `<div class="card"><div class="lbl">${S.semi ? "セミファイナル・決勝" : "決勝"}</div><div class="bk"><div class="col"><div class="its">${fins.map(m => box(m)).join("") || `<div class="sub">${b.semiReady ? "セミファイナル待ち（全クラスの予選のあとにまとめて行います）" : "決勝待ち（最後にまとめて行います）"}</div>`}</div></div></div>
       <div class="sub">敗者復活戦から来た人は、2連勝で優勝です。</div></div>`;
   }
   if (b.champ || b.ready || b.third){
@@ -1403,7 +1555,7 @@ function box(m){
   const row = p => brRow(p, m.k, m.st === "d" ? (m.w === p ? "win" : "lose") : "", m.st === "d" && m.w === p ? "<i>勝</i>" : "");
   const tag = m.st === "p" ? `<div class="bt now">${TNAME[m.table]}で試合中</div>` : m.st === "q" ? `<div class="bt">待ち</div>` : m.wd ? `<div class="bt">棄権</div>` : "";
   const fx = isAdmin() && m.st === "d" && !m.wd && m.evId ? `<button class="bfix" data-a="fix" data-mid="${m.id}">修正する</button>` : "";
-  return `<div class="bx ${m.st === "p" ? "playing" : ""}">${m.pool === "F2" ? '<div class="bt">2試合目</div>' : ""}${row(m.a)}${row(m.b)}${tag}${fx}</div>`;
+  return `<div class="bx ${m.st === "p" ? "playing" : ""}">${m.pool === "F2" ? '<div class="bt">決勝 2試合目</div>' : m.pool === "SF" ? '<div class="bt">セミファイナル</div>' : m.pool === "F" && S.semi ? '<div class="bt">決勝</div>' : ""}${row(m.a)}${row(m.b)}${tag}${fx}</div>`;
 }
 // まだ決まっていない試合の枠
 function tbdBox(txt){ return `<div class="bx tbd"><div class="tbdtxt">${txt || "前の回戦が終わったら決まります"}</div></div>`; }
@@ -1472,8 +1624,10 @@ function whoPanel(b){
   let next;
   if (b.champ === p) next = "優勝（1位）です。おめでとうございます！";
   else if (e.out){ const r = rankOf(S, b, p); next = r ? `${r.tie ? "同率" : ""}${r.r}位で終わりました。おつかれさまでした。` : "終わりました"; }
-  else if (nx && nx.st === "p") next = `<b>いま ${TNAME[nx.table]} で試合中</b>：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}）`;
-  else if (nx) next = `次の試合：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}）<br><span class="sm">順番を待っています。台が空いたら呼ばれます。</span>`;
+  else if (nx && nx.st === "p") next = `<b>いま ${TNAME[nx.table]} で試合中</b>：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}・${cornerRed(S, nx) === p ? "赤コーナー" : "青コーナー"}）`;
+  else if (nx) next = `次の試合：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}・${cornerRed(S, nx) === p ? "赤コーナー" : "青コーナー"}）<br><span class="sm">順番を待っています。台が空いたら呼ばれます。</span>`;
+  else if (b.semiReady && e.losses === 1) next = "予選は終わりました。セミファイナルを待っています（全クラスの予選のあとにまとめて行います）。";
+  else if (b.semiReady) next = "予選は終わりました。決勝を待っています（セミファイナルのあとに行います）。";
   else if (b.ready && !b.hasF) next = "予選は終わりました。決勝を待っています（決勝は最後にまとめて行います）。";
   else next = `次の相手は、ほかの試合が終わったら決まります（${e.losses ? "敗者復活戦" : "本戦"}）。`;
   const now = b.champ === p || e.out ? "" : `<span class="whostate ${e.losses ? "l" : "w"}">${e.losses ? "いまは敗者復活戦（1敗）" : "いまは本戦（負けなし）"}</span>`;
@@ -1514,7 +1668,7 @@ function regForm(selfMode){
   </div>`;
 }
 // 登録されている道場名を「同じ道場」のまとまりごとに集める
-// （ひらがなカタカナ・全角半角・「道場」「ジム」などの違いは自動でまとめる。本部が手でまとめたものも入れる）
+// （ひらがなカタカナ・全角半角・「道場」「ジム」などの違いは自動でまとめる）
 function dojoGroups(){
   const grp = dojoGroupFn(S), cnt = {};
   Object.values(S.players).forEach(p => { if (p.dojo && dojoKey(p.dojo)) cnt[p.dojo] = (cnt[p.dojo] || 0) + 1; });
@@ -1555,6 +1709,31 @@ function viewEntry(){
   let h = "", statusHtml = "";
   const all = Object.keys(S.players);
   if (isAdmin()){
+    // 試合開始のボタンは、どの画面でもいちばん上の同じ場所に出す
+    let sh = "";
+    const all_ = all;
+    if (!S.started){
+      const nd = all_.filter(p => !entryOK(S.players[p]));
+      const ndW = nd.filter(p => needWeigh(S.players[p]) && !S.players[p].weighed).length, ndP = nd.length - ndW;
+      // 試合開始のボタンは、いつも同じ場所に出す。全員の受付が終わるまでは灰色で押せない
+      let startBtn = !all_.length
+        ? `<button class="btn go startbtn" disabled>受付を締め切って試合開始</button><p class="sub">まだ1人も登録されていないので、押せません。</p>`
+        : nd.length
+          ? `<button class="btn go startbtn" disabled>受付を締め切って試合開始</button><p class="sub">全員の受付が終わると押せます。来ない人・出ない人は、上のボタンから削除してください。</p>`
+          : `<button class="btn go startbtn" data-a="start">受付を締め切って試合開始</button>`;
+      // ほかのスマホで受付した人は、この端末に届くまで少しかかる
+      startBtn += `<p class="sub">${outbox.length ? "この端末の入力を送っています…" : ""}ほかのスマホの受付は、ここに出るまで数秒かかることがあります（変わらないときは画面の下の「⟳ 更新」）。</p>`;
+      // 使う台の数（3台か4台）。試合開始の前に選ぶ
+      const tblPick = `<div class="tblpick"><span class="sl">使う台の数</span><div class="opts">${[3, 4].map(n => `<button class="opt ${S.ntab === n ? "on" : ""}" data-a="ntab" data-v="${n}">${n}台</button>`).join("")}</div></div>`;
+      // セミファイナルを分けるか（人数を見てから、試合開始の前に決める）
+      const semiPick = `<div class="tblpick"><span class="sl">セミファイナル</span><div class="opts">${[[0, "分けない"], [1, "分ける"]].map(([v, l]) => `<button class="opt ${!!S.semi === !!v ? "on" : ""}" data-a="semi" data-v="${v}">${l}</button>`).join("")}</div></div>`;
+      startBtn = tblPick + semiPick + startBtn;
+      if (!all_.length) sh += `<div class="card center startcard">${startBtn}</div>`;
+      else if (nd.length) sh += `<div class="card center startcard"><p class="sub"><b class="red">受付が終わっていない人が、あと${nd.length}人います</b><br>（${[ndW ? "検量まだ " + ndW + "人" : "", ndP ? "未払い " + ndP + "人" : ""].filter(Boolean).join("・")}）</p>
+        <button class="btn main" data-a="shownotdone">受付が終わっていない人を見る</button>${startBtn}</div>`;
+      else sh += `<div class="card center startcard"><p class="sub"><b>全員の受付が終わりました</b>（${all_.length}人）</p>${startBtn}</div>`;
+    }
+    h += sh;
     // 受付の最初の質問：受付番号はありますか？
     if (ui.editPid) h += regForm(false);
     else if (ui.recMode === "no") h += `<div class="card rq"><div class="bh"><b>受付番号なし → 新しく登録</b><button class="x2" data-a="recmode" data-v="">最初に戻る</button></div></div>` + regForm(false);
@@ -1574,23 +1753,6 @@ function viewEntry(){
       h += `<div class="card"><div class="lbl">受付の状況</div>
       <div class="tot"><div><b>${done.length}</b><span>エントリー完了</span></div><div><b>${all.length - done.length}</b><span>受付まだ</span></div>
       <div><b>${wq}</b><span>検量まだ</span></div><div><b>${paid.reduce((t, p) => t + (S.players[p].keys.length || !S.started ? feeOf(S.players[p]) : 0), 0).toLocaleString()}円</b><span>受け取った金額（${paid.length}人）${rf ? `<br>返金した ${rf.toLocaleString()}円は引いてあります` : ""}</span></div></div></div>`;
-    if (!S.started && !ui.editPid){
-      const nd = all.filter(p => !entryOK(S.players[p]));
-      const ndW = nd.filter(p => needWeigh(S.players[p]) && !S.players[p].weighed).length, ndP = nd.length - ndW;
-      // 試合開始のボタンは、いつも同じ場所に出す。全員の受付が終わるまでは灰色で押せない
-      let startBtn = !all.length
-        ? `<button class="btn go startbtn" disabled>受付を締め切って試合開始</button><p class="sub">まだ1人も登録されていないので、押せません。</p>`
-        : nd.length
-          ? `<button class="btn go startbtn" disabled>受付を締め切って試合開始</button><p class="sub"><b class="red">あと${nd.length}人の受付が終わっていません。</b>全員の受付が終わると押せるようになります。来ない人・出ない人は、上の「受付が終わっていない人を見る」から削除してください。</p>`
-          : `<button class="btn go startbtn" data-a="start">受付を締め切って試合開始</button>`;
-      // 使う台の数（3台か4台）。試合開始の前に選ぶ
-      const tblPick = `<div class="tblpick"><span class="sl">使う台の数</span><div class="opts">${[3, 4].map(n => `<button class="opt ${S.ntab === n ? "on" : ""}" data-a="ntab" data-v="${n}">${n}台</button>`).join("")}</div></div>`;
-      startBtn = tblPick + startBtn;
-      if (!all.length) h += `<div class="card center startcard">${startBtn}</div>`;
-      else if (nd.length) h += `<div class="card center startcard"><p class="sub"><b class="red">受付が終わっていない人が、あと${nd.length}人います</b><br>（${[ndW ? "検量まだ " + ndW + "人" : "", ndP ? "未払い " + ndP + "人" : ""].filter(Boolean).join("・")}）</p>
-        <button class="btn main" data-a="shownotdone">受付が終わっていない人を見る</button>${startBtn}</div>`;
-      else h += `<div class="card center startcard"><p class="sub"><b>全員の受付が終わりました</b>（${all.length}人）</p>${startBtn}</div>`;
-    }
       return h; })();
     if (ui.recMode !== "yes") h += statusHtml;
   }
@@ -1700,6 +1862,11 @@ function act(a, d){
     case "weigh": return askWeigh(d.pid);
     case "selfmore": ui.selfMore = true; break;
     case "who": ui.who = d.p ? { p: d.p, k: d.k } : null; render(); if (d.p){ const c = document.getElementById("whocard"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); } return;
+    case "semi": {
+      if (S.started) return toast("試合が始まったあとは、セミファイナルの分け方は変えられません");
+      const on = d.v === "1"; if (!!S.semi === on) return;
+      push({ type: "semi", on }); return toast(on ? "セミファイナルを分けます（全クラスのセミファイナル → 全クラスの決勝）" : "セミファイナルは分けません（今までどおり）");
+    }
     case "ntab": {
       const n = +d.v; if (S.ntab === n) return;
       const done = () => { push({ type: "tables", n }); toast("使う台を" + n + "台にしました（" + TNAME.slice(0, n).join("・") + "）"); };
@@ -1917,7 +2084,7 @@ function act(a, d){
       const all = Object.values(S.players), ok = all.filter(entryOK).length;
       if (ok < all.length) return toast("受付が終わっていない人がいます。先に受付を済ませるか、削除してください");
       const solo = KEYS.filter(k => all.filter(p => entryOK(p) && p.keys.includes(k)).length === 1);
-      return ask(`受付を締め切って試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${S.ntab}台</b>（${TNAME.slice(0, S.ntab).join("・")}）${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}${all.length - ok ? `<br><b class="red">受付が終わっていない ${all.length - ok}人は、トーナメントに入りません。</b><br><small>あとで入金・検量が済んだら、まだ始まっていないクラスには入れます。</small>` : ""}`, "試合開始", () => { ui.tab = "match"; push({ type: "start" }); });
+      return ask(`受付を締め切って試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${S.ntab}台</b>（${TNAME.slice(0, S.ntab).join("・")}）<br>セミファイナル：<b>${S.semi ? "分ける" : "分けない"}</b>${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}${all.length - ok ? `<br><b class="red">受付が終わっていない ${all.length - ok}人は、トーナメントに入りません。</b><br><small>あとで入金・検量が済んだら、まだ始まっていないクラスには入れます。</small>` : ""}`, "試合開始", () => { ui.tab = "match"; push({ type: "start" }); });
     }
     case "pick": {
       const m = S.m[+d.mid]; if (!m || !canInput(m)) return;
@@ -1926,10 +2093,11 @@ function act(a, d){
     case "wd": return ask(`<b>${nm(d.pid)}</b> さんを「${esc(keyLabel(d.k))}」から棄権にしますか？<br><small>試合中・試合待ちなら相手の勝ちになります。</small>`, "棄権にする", () => push({ type: "withdraw", pid: d.pid, k: d.k }));
     case "finals": {
       const used = KEYS.filter(k => Object.keys(S.br[k].ent).length);
-      const rd = used.filter(k => S.br[k].ready || S.br[k].champ).length;
-      if (rd < used.length) return toast("まだ予選中のクラスがあります。全クラスの予選が終わってから決勝を始めます");
-      const msg = "全クラスの予選が終わりました。決勝を始めますか？";
-      return ask(msg, "決勝を始める", () => push({ type: "finals" }));
+      const rd = used.filter(k => prelimDone(S.br[k])).length;
+      const what = S.semi ? "セミファイナル" : "決勝";
+      if (rd < used.length) return toast(`まだ予選中のクラスがあります。全クラスの予選が終わってから${what}を始めます`);
+      const msg = S.semi ? "全クラスの予選が終わりました。セミファイナルを始めますか？<br><small>全クラスのセミファイナルが終わると、決勝が出ます。</small>" : "全クラスの予選が終わりました。決勝を始めますか？";
+      return ask(msg, what + "を始める", () => push({ type: "finals" }));
     }
     case "sim": return ask("残りの試合を決勝まで全部ランダムで終わらせますか？<br><small>テスト用です。終わったあとは「全部リセット」で最初からやり直せます。</small>", "全部終わらせる", () => push({ type: "simulate" }));
     case "reset": {
