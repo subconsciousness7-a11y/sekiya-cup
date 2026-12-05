@@ -30,7 +30,7 @@ h2{font-size:15px;margin:18px 4px 8px;color:var(--navy)}
 .pl.tap{border:2px solid var(--line);font:inherit;font-size:19px;font-weight:700;color:var(--ink);cursor:pointer}
 .pl.tap:active{background:#ffe9e9;border-color:var(--red)}.pl small{display:block;font-size:11px;color:var(--sub);font-weight:500;margin-top:2px}
 .row{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}.row:first-of-type{border-top:0}
-.grow{flex:1}.sm{font-size:12px;color:var(--sub)}.w6{min-width:72px}
+.grow{flex:1}.sm{font-size:12px;color:var(--sub)}
 .n{width:22px;height:22px;border-radius:50%;background:var(--bg);font-size:12px;display:flex;align-items:center;justify-content:center;font-weight:700}
 .now{font-size:11px;color:#fff;background:var(--ok);padding:2px 8px;border-radius:99px}
 .lose{color:var(--sub)}em{font-style:normal;font-size:11px;color:var(--red);margin-left:4px}
@@ -50,7 +50,7 @@ input[type=text]{width:100%;font:inherit;font-size:17px;padding:12px;border:1px 
 .opt.off.on{background:#8b95a5;border-color:#8b95a5;color:#fff}.opt.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font:inherit;font-weight:700;font-size:16px;margin-top:12px;cursor:pointer}
 .btn.main{background:var(--red);color:#fff}.btn.go{background:var(--ok);color:#fff}.btn.ghost{background:var(--bg);color:var(--ink)}
-.cg{margin-top:10px}.cg>b{font-size:13px;color:var(--navy)}.x{border:0;background:var(--bg);color:var(--red);font:inherit;font-size:12px;padding:4px 10px;border-radius:8px}
+.x{border:0;background:var(--bg);color:var(--red);font:inherit;font-size:12px;padding:4px 10px;border-radius:8px}
 .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 10px calc(8px + env(safe-area-inset-bottom));display:flex;gap:6px;justify-content:center;z-index:6}
 .foot.sub{display:block;text-align:center}
 .btn.sm2{width:auto;margin:0;padding:9px 12px;font-size:13px;background:var(--bg);color:var(--ink)}.btn.sm2.on{background:var(--navy);color:#fff}.btn.sm2.danger{color:var(--red)}
@@ -62,9 +62,9 @@ input[type=text]{width:100%;font:inherit;font-size:17px;padding:12px;border:1px 
 .tg{background:#fff;border-radius:14px;margin-bottom:12px;padding:10px 10px 4px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .tg .mc{box-shadow:none;border:1px solid var(--line);border-left:5px solid var(--red)}.tg .mc.empty{border-left-color:var(--line)}
 .th{display:flex;align-items:center;gap:8px;padding:2px 2px 8px;flex-wrap:wrap}.th b{font-size:17px;color:var(--navy)}
-.tks{display:flex;gap:4px;flex-wrap:wrap}.tk{font-size:11px;background:var(--navy);color:#fff;padding:2px 8px;border-radius:99px}.tk.dn{background:var(--line);color:var(--sub);text-decoration:line-through}
+.tk{font-size:11px;background:var(--navy);color:#fff;padding:2px 8px;border-radius:99px}
 .nx{display:flex;gap:8px;align-items:center;padding:0 4px 8px;font-size:13px;flex-wrap:wrap}.nx span:not(.sm){background:var(--bg);padding:4px 8px;border-radius:8px}.nx small{display:block;font-size:10px;color:var(--sub)}
-.pe{margin-top:8px}.pe>b{font-size:13px;color:var(--navy)}.x2{border:0;background:var(--bg);font:inherit;font-size:12px;padding:5px 8px;border-radius:8px}.x2:disabled{opacity:.3}
+.x2{border:0;background:var(--bg);font:inherit;font-size:12px;padding:5px 8px;border-radius:8px}.x2:disabled{opacity:.3}
 .bk{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 8px;-webkit-overflow-scrolling:touch}
 .col{display:flex;flex-direction:column;min-width:138px;max-width:150px;flex-shrink:0}
 .ch{font-size:12px;font-weight:700;color:var(--navy);text-align:center;margin-bottom:6px;background:var(--bg);border-radius:6px;padding:3px}
@@ -81,7 +81,6 @@ input[type=text]{width:100%;font:inherit;font-size:17px;padding:12px;border:1px 
 .rec2{font-size:14px;font-weight:700;min-width:80px;white-space:nowrap;text-align:right}
 .stg{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--bg);min-width:76px;text-align:center}
 .s-本戦{background:#e8f0fe;color:#174ea6}.s-敗者復活戦{background:#fff1e0;color:#8a4b00}.s-1位{background:#c9a227;color:#fff}.s-2位{background:#8b95a5;color:#fff}.s-3位{background:#b06d3b;color:#fff}
-.dimrow{color:var(--sub)}
 .rank em.rk{margin-left:auto;color:var(--ink);font-size:14px;font-weight:700}
 .s-rank{background:#eef0f3;color:var(--ink)}
 .guide{font-size:15px;font-weight:700;color:var(--navy);margin:2px 4px 8px}
@@ -90,9 +89,6 @@ input.fi{width:100%;font:inherit;font-size:17px;padding:12px;border:1px solid va
 @media (min-width:700px){#app{max-width:980px}.chips{grid-template-columns:repeat(6,1fr)}.col{min-width:170px;max-width:190px}.pl{font-size:22px}}
 button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .fw{flex:1;min-width:0}.sl{font-size:12px;color:var(--sub);margin-bottom:4px}
-.orow{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}.orow.lock .grow b{color:var(--sub)}
-.onum{width:26px;height:26px;border-radius:50%;background:var(--navy);color:#fff;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-.orow.lock .onum{background:var(--line);color:var(--sub)}
 .os{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin-top:3px}.os.done{background:var(--bg);color:var(--sub)}.os.now{background:var(--ok);color:#fff}.os.wait{background:#e8f0fe;color:#174ea6}
 .x2{padding:8px 10px;font-size:13px}
 .hero{padding:24px 4px;text-align:center}.hero .big{font-size:22px;margin:8px 0 2px}
@@ -110,7 +106,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .os.rec{background:var(--red);color:#fff}.thb{margin-left:auto}.center{text-align:center}
 nav button small{display:block;font-size:11px;font-weight:500;line-height:1.1}nav button{line-height:1.25}
 .card.editing{border:2px solid var(--red)}.opt:disabled{opacity:.5}
-.dbl{font-size:10px;background:#fff1e0;color:#8a4b00;padding:2px 6px;border-radius:99px;font-weight:700}.dblnote{font-size:12px;color:#8a4b00;font-weight:700;margin-top:6px}
+.dbl{font-size:10px;background:#fff1e0;color:#8a4b00;padding:2px 6px;border-radius:99px;font-weight:700}
 ruby{ruby-position:over}rt{font-size:.5em;font-weight:500;color:var(--sub);letter-spacing:0}
 .sl.kl{margin-top:6px}input.fi.kana{font-size:15px;padding:9px 12px}
 .dj{display:inline-block;font-size:11px;font-weight:500;color:var(--sub);background:var(--bg);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
@@ -133,7 +129,7 @@ ruby{ruby-position:over}rt{font-size:.5em;font-weight:500;color:var(--sub);lette
 .pno{min-width:30px;height:30px;border-radius:8px;background:var(--navy);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .prow{align-items:flex-start}.pbtns{display:flex;flex-direction:column;gap:4px;align-items:stretch}.payb{background:var(--red);color:#fff;font-weight:700}
 .tot{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:6px}.tot div{background:var(--bg);border-radius:10px;padding:10px;text-align:center}.tot b{display:block;font-size:20px}.tot span{font-size:12px;color:var(--sub)}
-.paybox{text-align:center}.payamt{font-size:26px;font-weight:900;color:var(--red);margin:12px 0}.btn.pp{background:#e60033}
+.paybox{text-align:center}.payamt{font-size:26px;font-weight:900;color:var(--red);margin:12px 0}
 .mycard{text-align:center;border:3px solid var(--line)}.mycard.ok{border-color:var(--ok)}.mynohead{font-size:12px;color:var(--sub)}.myno{font-size:56px;font-weight:900;color:var(--navy);line-height:1.1}
 .myname{font-size:22px;font-weight:700;margin:6px 0}.myfee{font-size:22px;margin:12px 0 6px}.myfee b{color:var(--red);font-size:28px}
 .mystat{background:#fff8e1;border-radius:10px;padding:10px;margin-top:10px;font-weight:700}.mystat small{display:block;font-weight:400;font-size:12px;color:var(--sub)}.mystat.ok{background:var(--ok);color:#fff;font-size:20px}.mystat.ok small{color:#e6f4ec}
@@ -149,7 +145,7 @@ button rt{color:inherit;font-size:.6em;font-weight:700}
 .refresh{background:#e8f0fe;color:#1a4fb4}.btn:disabled{opacity:.45;cursor:not-allowed}
 .djchips{display:flex;flex-wrap:wrap;gap:6px}.djchip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}.djchip:active{background:#fff4f4}
 .djchip.on{background:var(--navy);color:#fff;border-color:var(--navy);font-weight:700}@keyframes flashin{0%{background:#fff3b0;box-shadow:0 0 0 4px #ffe066}100%{background:#fff;box-shadow:none}}.fi.flashin{animation:flashin 1.4s ease-out}
-.rolebtn.practice{border-color:#c9a227;background:#fffbea}.rolebtn.practice b{color:#8a6a00}.practiceban{background:#fff3cd;color:#7a5600;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.rolebtn.practice{border-color:#c9a227;background:#fffbea}.rolebtn.practice b{color:#8a6a00}
 .opt small.ongo{display:block;font-size:10px;font-weight:700;color:var(--red)}
 .ver{width:100%;text-align:center;font-size:11px;color:var(--sub);margin-top:2px}
 /* 全体をひと回り大きく。「文字を大きく」を押した端末は、さらに大きく */
@@ -840,7 +836,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月2日 22:02";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月3日 16:30";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1011,26 +1007,6 @@ function rubyName(pl, full){
 const nm = (p, k) => { const pl = S.players[p]; if (!pl) return "?";
   if (k && S.br[k] && S.br[k].ent[p]){ const d = dispMap(k)[p]; return rubyName(pl, d.full) + esc(d.suf); }
   return rubyName(pl, true); };
-function evLabel(ev){
-  if (!ev) return "";
-  switch (ev.type){
-    case "add": return "「" + esc(((ev.last || "") + " " + (ev.first || "")).trim() || ev.name) + "」の登録";
-    case "addMany": return "テスト選手の登録";
-    case "simulate": return "全部ランダムで終わらせたこと";
-    case "remove": return "選手の削除";
-    case "start": return "試合開始";
-    case "finals": return "決勝開始";
-    case "result": { const m = S.m[ev.mid]; return m ? "「" + nm(m.a, m.k) + " vs " + nm(m.b, m.k) + "」の結果" : "試合結果"; }
-    case "fix": return "結果の修正";
-    case "withdraw": return "「" + nm(ev.pid) + "」の棄権";
-    case "order": return "クラスの順番の変更";
-    case "semi": return "セミファイナルの分け方の変更";
-    case "finals2": return "決勝開始（セミファイナルのあと）";
-    case "reset": return "全部リセット";
-  }
-  return "";
-}
-
 // ---------- 表示 ----------
 function roleLabel(){
   if (ui.role === "viewer") return "選手・観客";
@@ -1487,10 +1463,9 @@ function forecastCard(){
 }
 // この端末で登録した選手の「自分の番」
 function myStatus(){
-  // この端末で登録した人と、トーナメント表で名前を押した人
+  // この端末（QRコード）で自分で登録した人だけ
   const mine = (ui.my || []).filter(p => S.players[p] && S.players[p].keys.length);
-  if (ui.who && ui.who.p && S.players[ui.who.p] && !mine.includes(ui.who.p)) mine.push(ui.who.p);
-  if (!mine.length) return `<div class="whohint">「トーナメント表」で自分の名前を押すと、ここに自分の試合（あと何試合か）が出ます</div>`;
+  if (!mine.length) return "";
   const f = forecast(S);
   const rows = [];
   mine.forEach(p => S.players[p].keys.forEach(k => {
@@ -1798,7 +1773,6 @@ function viewEntry(){
     statusHtml = (() => { let h = "";
     // 受付の集計
     const paid = all.filter(p => S.players[p].paid);
-    const sum = a => a.reduce((t, p) => t + feeOf(S.players[p]), 0);
     const done = all.filter(p => entryOK(S.players[p]));
     const wq = all.filter(p => needWeigh(S.players[p]) && !S.players[p].weighed).length;
     const rf = all.reduce((t, p) => t + (S.players[p].refund || 0), 0);
@@ -2184,14 +2158,6 @@ function act(a, d){
     }
   }
   render();
-}
-
-async function autoResults(){
-  const ms = S.m.filter(m => m.st === "p");
-  const f = S.finalOrder.map(i => S.m[i]).find(m => m.st !== "d");
-  if (f) ms.push(f);
-  if (!ms.length) return toast("結果を入れる試合がありません");
-  for (const m of ms) push({ type: "result", mid: m.id, w: Math.random() < .5 ? m.a : m.b, a: m.a, b: m.b });
 }
 
 document.getElementById("app").addEventListener("click", e => {
