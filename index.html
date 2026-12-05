@@ -373,8 +373,16 @@ function apply(S, ev){
     case "soloack": S.soloAck[ev.k] = true; break;
     // 使う台の数（3台か4台）。試合中でも変えられる
     // 減らしたとき：なくなる台でやっている試合はそのまま最後まで。そのあとは新しい試合を入れない。入っていたクラスは「順番待ち」に戻す
-    // セミファイナルを分けるか。試合開始の前だけ変えられる
-    case "semi": if (!S.started) S.semi = !!ev.on; break;
+    // セミファイナルを分けるか。試合開始の前はいつでも。試合中は semiCanOff / semiCanOn のときだけ
+    case "semi": {
+      const on = !!ev.on;
+      if (!S.started){ S.semi = on; break; }
+      if (!on && S.semi && semiCanOff(S)){
+        // 「分けない」に戻す：セミファイナル待ちのクラスは、敗者復活戦の決勝を予選の試合として続ける
+        S.semi = false; KEYS.forEach(k => { S.br[k].semiReady = false; });
+      } else if (on && !S.semi && semiCanOn(S)) S.semi = true;
+      break;
+    }
     case "tables": {
       const n = ev.n; if (n !== 3 && n !== 4) return;
       if (n < S.ntab) for (let i = n; i < TABLES; i++){ S.claim[i] = null; S.tableKey[i] = null; }
@@ -781,6 +789,18 @@ function forecast(S){
   }
   return out;
 }
+// 試合中に「分けない」にできるか：セミファイナルがまだ始まっていない（「セミファイナルを始める」を押す前）
+function semiCanOff(S){ return !S.finals && !S.m.some(m => m.pool === "SF" && m.st !== "x"); }
+// 試合中に「分ける」にできるか：3人以上のクラスで、敗者復活戦の決勝をまだどこもやっていない（組まれてもいない）
+function semiCanOn(S){
+  if (S.finals) return false;
+  return !KEYS.some(k => {
+    const b = S.br[k], ids = Object.keys(b.ent); if (ids.length < 3) return false;
+    if (b.ready || b.champ) return true;
+    const alive = ids.filter(p => !b.ent[p].out), W = alive.filter(p => b.ent[p].losses === 0), L = alive.filter(p => b.ent[p].losses === 1);
+    return alive.length === 3 && W.length === 1 && L.length === 2 && S.m.some(m => m.k === k && m.pool === "L" && (m.st === "q" || m.st === "p"));
+  });
+}
 // 右のクラスがまだ1つも始まっていない（＝お昼休憩の前）
 function beforeLunch(S){ return !KEYS.some(k => k.endsWith("_R") && used(S, k) && (begun(S, k) || S.tableKey.includes(k))); }
 // 選手ごとの、自分の番まであと何試合か（同じ台の待ち順から数える）
@@ -820,7 +840,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月2日 21:53";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月2日 22:02";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1442,6 +1462,12 @@ function viewMatch(){
     if (done.length) h += `<div class="card"><div class="lbl">最近の結果（まちがえたら「修正する」）</div>${done.map(m => resultRow(m, true)).join("")}
       <div class="sub" style="margin-top:6px">もっと前の結果は「トーナメント表」のタブから修正できます。</div></div>`;
   }
+  // セミファイナルの分け方（試合中は、押しているときに「分けない」に戻せる）
+  if (isAdmin() && !S.finals){
+    const canOn = semiCanOn(S), canOff = semiCanOff(S);
+    h += `<div class="card center"><div class="tblpick"><span class="sl">セミファイナル</span><div class="opts">${[[0, "分けない"], [1, "分ける"]].map(([v, l]) => `<button class="opt ${!!S.semi === !!v ? "on" : ""}" data-a="semi" data-v="${v}" ${!!S.semi !== !!v && (v ? !canOn : !canOff) ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
+      <p class="sub">${S.semi ? "試合が押しているときは「分けない」に戻せます（セミファイナルを始める前まで）。" : canOn ? "どこかのクラスで敗者復活戦の決勝が始まるまでは「分ける」にできます。" : "敗者復活戦の決勝まで進んだクラスがあるので、もう「分ける」にはできません。"}</p></div>`;
+  }
   // 使う台の数（試合中でも変えられる）
   if (isAdmin()){
     h += `<div class="card center"><div class="tblpick"><span class="sl">使う台の数</span><div class="opts">${[3, 4].map(n => `<button class="opt ${S.ntab === n ? "on" : ""}" data-a="ntab" data-v="${n}">${n}台</button>`).join("")}</div></div>
@@ -1889,9 +1915,13 @@ function act(a, d){
     case "selfmore": ui.selfMore = true; break;
     case "who": ui.who = d.p ? { p: d.p, k: d.k } : null; render(); if (d.p){ const c = document.getElementById("whocard"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); } return;
     case "semi": {
-      if (S.started) return toast("試合が始まったあとは、セミファイナルの分け方は変えられません");
       const on = d.v === "1"; if (!!S.semi === on) return;
-      push({ type: "semi", on }); return toast(on ? "セミファイナルを分けます（全クラスのセミファイナル → 全クラスの決勝）" : "セミファイナルは分けません（今までどおり）");
+      const done = () => { push({ type: "semi", on }); toast(on ? "セミファイナルを分けます（全クラスのセミファイナル → 全クラスの決勝）" : "セミファイナルは分けません（今までどおり）"); };
+      if (!S.started) return done();
+      if (!on && !semiCanOff(S)) return toast("セミファイナルがもう始まっているので、変えられません");
+      if (on && !semiCanOn(S)) return toast("もう敗者復活戦の決勝まで進んだクラスがあるので、「分ける」にはできません");
+      return ask(on ? "試合の途中ですが、セミファイナルを<b>分ける</b>にしますか？<br><small>このあと予選が終わるクラスから、敗者復活戦の決勝をセミファイナルとして最後にまとめて行います。</small>"
+        : "試合の途中ですが、セミファイナルを<b>分けない</b>にしますか？<br><small>「セミファイナル待ち」のクラスは、敗者復活戦の決勝を予選の試合として台で続けます。決勝は最後にまとめて行います（今までどおり）。</small>", on ? "分けるにする" : "分けないにする", done);
     }
     case "ntab": {
       const n = +d.v; if (S.ntab === n) return;
