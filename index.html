@@ -182,6 +182,7 @@ svg.lnk .ln{fill:none;stroke:#c9a227;stroke-width:2}svg.lnk .ln.me{stroke:var(--
 .chip.all{grid-column:1/-1;flex-direction:row;justify-content:center;gap:8px}
 .dot.semi{background:#7b3fe4}.st.semi{color:#7b3fe4}.bx.semi{border:2px solid #7b3fe4}
 .bx.tbd.wait{display:block;min-height:0}.bx.tbd.wait .br-r{border-top:1px solid var(--line);background:#fff}
+.hdrr{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.hdrrf{border:0;background:#fff;color:var(--navy);font:inherit;font-weight:700;font-size:13px;padding:6px 12px;border-radius:99px;white-space:nowrap;cursor:pointer}
 </style></head><body><div id="app"></div><div id="toastbox"></div><script>
 // ===== トーナメントの計算部分（全員の画面で同じ結果になるように、操作の記録から毎回計算し直す） =====
 const TABLES = 4;   // 台は最大4台（使う台の数は S.ntab。ふだんは3台、本部が試合開始の前に4台にもできる）
@@ -836,7 +837,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月3日 16:30";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月8日 23:53";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -851,6 +852,8 @@ try { ui.my = JSON.parse(localStorage.getItem("aw_my") || "[]") || []; } catch (
 function saveMy(){ try { localStorage.setItem("aw_my", JSON.stringify(ui.my)); } catch (e) {} }
 function saveRole(){ try { localStorage.setItem(ui.practice ? "aw_role_p" : "aw_role", JSON.stringify({ role: ui.role, desk: ui.desk, deskKey: ui.deskKey })); } catch (e) {} }
 
+// テスト用の道具（選手を入れる・ランダムで終わらせる・全部リセット）は、お試し版（この端末だけで動く版）にだけ出す。本番には出さない
+const testTools = () => mode !== "gas";   // 本番（Googleの記録を使う版）だけ出さない
 const isStaff = () => ui.role === "staff" && canWrite;
 const isAdmin = () => isStaff() && ui.desk === "hq";
 const isDesk = () => isStaff() && typeof ui.desk === "number";
@@ -1017,7 +1020,9 @@ function roleLabel(){
 function header(){
   const st = (mode === "db" || mode === "gas") ? (online ? '<span class="live"><i></i>リアルタイム更新中</span>' : '<span class="live off">オフライン</span>')
     : mode === "local" ? (ui.practice ? '<span class="live off">練習モード</span>' : '<span class="live off">お試しモード（この端末だけ）</span>') : '<span class="live off">読み込み中…</span>';
-  return `<header><div class="ttl"><small>第3回 関谷塾杯${ui.role ? "　" + roleLabel() : ""}</small>トーナメント表</div>${st}</header>`;
+  // 更新ボタンは画面の上にも出す（下だけだと気づかれにくいため）
+  const rf = ui.role ? `<button class="hdrrf" data-a="refresh">⟳ 更新</button>` : "";
+  return `<header><div class="ttl"><small>第3回 関谷塾杯${ui.role ? "　" + roleLabel() : ""}</small>トーナメント表</div><div class="hdrr">${st}${rf}</div></header>`;
 }
 // 練習中は、画面のいちばん上にずっと帯を出す（スクロールしても消えない）
 function practiceBan(){ return ui.practice ? `<div class="practicebar"><span><b>練習中</b>（本番ではありません）</span><button class="x2" data-a="practice" data-v="off">練習をやめる</button></div><div class="practicesp"></div>` : ""; }
@@ -1091,7 +1096,7 @@ function viewRole(){
   return `<div class="hero"><p class="big">あなたはどちらですか？</p><p class="sub">Who are you?</p>
     ${first}
     <button class="rolebtn staff" data-a="role" data-v="staff"><b>運営</b><span>Staff</span><small>試合結果の入力や、選手の登録をする</small></button>
-    ${!ui.practice && mode !== "local" ? `<button class="rolebtn practice" data-a="practice" data-v="on"><b>練習モード</b><span>Practice</span><small>このスマホの中だけで、運営も選手も自由に試せます。本番の記録やほかの人には、何も影響しません</small></button>` : ""}
+    ${false ? `<button class="rolebtn practice" data-a="practice" data-v="on"><b>練習モード</b><span>Practice</span><small>このスマホの中だけで、運営も選手も自由に試せます。本番の記録やほかの人には、何も影響しません</small></button>` : ""}
     <div class="center" style="margin-top:16px">${bigBtn()}</div>
     <p class="ver" style="position:static;margin-top:14px">現在のバージョン：${APP_VER}</p></div>`;
 }
@@ -1309,7 +1314,7 @@ function footer(){
   if (ui.role === "staff") h += `<button class="btn sm2 help" data-a="help">困ったとき</button>`;
   h += `<button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button>`;
   h += bigBtn();
-  if (isAdmin()) h += `<button class="btn sm2 danger" data-a="reset">全部リセット（テスト用）</button>`;
+  if (isAdmin() && testTools()) h += `<button class="btn sm2 danger" data-a="reset">全部リセット（テスト用）</button>`;
   return h + `<div class="ver">現在のバージョン：${APP_VER}</div></footer>`;
 }
 function bigBtn(){ return `<button class="btn sm2 bigbtn" data-a="big">${ui.big ? "文字をふつうに" : "文字を大きく"}</button>`; }
@@ -1449,7 +1454,7 @@ function viewMatch(){
     h += `<div class="card center"><div class="tblpick"><span class="sl">使う台の数</span><div class="opts">${[3, 4].map(n => `<button class="opt ${S.ntab === n ? "on" : ""}" data-a="ntab" data-v="${n}">${n}台</button>`).join("")}</div></div>
       <p class="sub">台が増えたとき・減ったときに、試合の途中でも変えられます。</p></div>`;
   }
-  if (isAdmin()) h += `<div class="card center"><button class="btn ghost" data-a="sim">テスト用：決勝まで全部ランダムで終わらせる</button></div>`;
+  if (isAdmin() && testTools()) h += `<div class="card center"><button class="btn ghost" data-a="sim">テスト用：決勝まで全部ランダムで終わらせる</button></div>`;
   return h;
 }
 
@@ -1691,7 +1696,7 @@ function regForm(selfMode){
     ${after ? `<p class="sub">試合開始のあとは、まだ試合が始まっていないクラスにだけ移れます（薄い色のボタンは選べません）。</p>` : ""}
     ${ed ? `<div class="mb"><button class="btn ghost" data-a="editcancel">やめる（Cancel）</button><button class="btn main" data-a="editsave">修正を保存（Save）</button></div>`
          : `<button class="btn main" data-a="reg" data-self="${selfMode ? 1 : ""}">登録する（Register）</button>`}
-    ${!selfMode && !S.started && !ed ? `<button class="btn ghost" data-a="demo">テスト用の選手を入れる（人数を選べます）</button>` : ""}
+    ${!selfMode && !S.started && !ed && testTools() ? `<button class="btn ghost" data-a="demo">テスト用の選手を入れる（人数を選べます）</button>` : ""}
   </div>`;
 }
 // 登録されている道場名を「同じ道場」のまとまりごとに集める
@@ -1750,11 +1755,7 @@ function viewEntry(){
           : `<button class="btn go startbtn" data-a="start">受付を締め切って試合開始</button>`;
       // ほかのスマホで受付した人は、この端末に届くまで少しかかる
       startBtn += `<p class="sub">${outbox.length ? "この端末の入力を送っています…" : ""}ほかのスマホの受付は、ここに出るまで数秒かかることがあります（変わらないときは画面の下の「⟳ 更新」）。</p>`;
-      // 使う台の数（3台か4台）。試合開始の前に選ぶ
-      const tblPick = `<div class="tblpick"><span class="sl">使う台の数</span><div class="opts">${[3, 4].map(n => `<button class="opt ${S.ntab === n ? "on" : ""}" data-a="ntab" data-v="${n}">${n}台</button>`).join("")}</div></div>`;
-      // セミファイナルを分けるか（人数を見てから、試合開始の前に決める）
-      const semiPick = `<div class="tblpick"><span class="sl">セミファイナル</span><div class="opts">${[[0, "分けない"], [1, "分ける"]].map(([v, l]) => `<button class="opt ${!!S.semi === !!v ? "on" : ""}" data-a="semi" data-v="${v}">${l}</button>`).join("")}</div></div>`;
-      startBtn = tblPick + semiPick + startBtn;
+      // 使う台の数とセミファイナルは、試合開始を押したあとに聞く（見落とさないように）
       if (!all_.length) sh += `<div class="card center startcard">${startBtn}</div>`;
       else if (nd.length) sh += `<div class="card center startcard"><p class="sub"><b class="red">受付が終わっていない人が、あと${nd.length}人います</b><br>（${[ndW ? "検量まだ " + ndW + "人" : "", ndP ? "未払い " + ndP + "人" : ""].filter(Boolean).join("・")}）</p>
         <button class="btn main" data-a="shownotdone">受付が終わっていない人を見る</button>${startBtn}</div>`;
@@ -1769,7 +1770,7 @@ function viewEntry(){
       <p class="sub">番号を入れて「検索」を押すと、その人が出ます。「検量」か「入金」を押して受付を進めてください。</p></div>`;
     else h += `<div class="card center rq"><p class="big">受付番号はありますか？</p><p class="sub">選手に「QRコードで登録して、受付番号の画面がありますか？」と聞いてください</p>
       <div class="mb"><button class="btn main" data-a="recmode" data-v="yes">はい（番号あり）</button><button class="btn go" data-a="recmode" data-v="no">いいえ（新しく登録）</button></div>
-      ${!S.started ? `<button class="btn ghost" data-a="demo">テスト用の選手を入れる（人数を選べます）</button>` : ""}</div>`;
+      ${!S.started && testTools() ? `<button class="btn ghost" data-a="demo">テスト用の選手を入れる（人数を選べます）</button>` : ""}</div>`;
     statusHtml = (() => { let h = "";
     // 受付の集計
     const paid = all.filter(p => S.players[p].paid);
@@ -1924,7 +1925,7 @@ function act(a, d){
       return;
     }
     case "search": doSearch(); return;
-    case "practice": if (d.v === "on") startPractice(); else ask("練習モードをやめて、本番の画面に戻りますか？<br><small>練習の記録はこのスマホに残るので、また練習モードにすると続きから使えます。</small>", "本番に戻る", stopPractice); return;
+    case "practice": if (d.v === "on") return; else ask("練習モードをやめて、本番の画面に戻りますか？<br><small>練習の記録はこのスマホに残るので、また練習モードにすると続きから使えます。</small>", "本番に戻る", stopPractice); return;
     case "dojopick": {
       const el = document.getElementById("f_dojo"); if (!el) return;
       el.value = d.v; ui.f.f_dojo = d.v; markDojo();
@@ -1983,7 +1984,7 @@ function act(a, d){
       ui["e" + d.arm] = d.v ? [d.v] : [];
       break;
     }
-    case "role": ui.role = d.v || null; ui.desk = null; ui.tab = d.v === "viewer" ? "match" : ui.tab; saveRole(); window.scrollTo(0, 0); break;
+    case "role": ui.role = d.v || null; ui.desk = null; ui.tab = d.v === "viewer" ? "match" : d.v === "entrant" ? "self" : ui.tab; saveRole(); window.scrollTo(0, 0); break;
     case "desk": ui.desk = d.v === "" ? null : d.v === "hq" ? "hq" : +d.v; ui.tab = ui.desk === "hq" ? (S.started ? "match" : "entry") : "desk"; saveRole(); window.scrollTo(0, 0); break;
     case "fix": return startFix(S.m[+d.mid]);
     case "help": ui.help = !ui.help; window.scrollTo(0, 0); break;
@@ -2035,7 +2036,7 @@ function act(a, d){
         const btns = selfMode ? [{ label: "このまま登録する", cls: "main", fn: doReg }]
           : [{ label: `この登録を使う（No.${x.no}の受付に進む）`, cls: "main", fn: () => { ui.f = {}; ui.eL = null; ui.eR = null; ui.skipCapture = true; startPay(d0); } },
              { label: "別の人として登録する", cls: "ghost", fn: doReg }];
-        return choose(`<b>すでに登録されているかもしれません</b><br><br>No.${x.no}　<b>${rubyName(x, true)}</b>${x.dojo ? "（" + esc(x.dojo) + "）" : ""}<br><span class="sm">${esc(entryText(x))}</span><br>${statusBadges(x)}<br><br><small>同じ人なら「この登録を使う」を押してください。ダブルエントリーや、同姓同名の別の人なら「別の人として登録する」を押してください。</small>`, btns);
+        return choose(`<b>すでに登録されているかもしれません</b><br><br>No.${x.no}　<b>${rubyName(x, true)}</b>${x.dojo ? "（" + esc(x.dojo) + "）" : ""}<br><span class="sm">${esc(entryText(x))}</span><br>${statusBadges(x)}<br><br><small>${selfMode ? `前に登録したことがあるなら、もう一度登録する必要はありません。当日の受付で「No.${x.no}」と伝えてください。ダブルエントリー（2つのクラスに出る）の人や、同じ名前の別の人は「このまま登録する」を押してください。` : "同じ人なら「この登録を使う」を押してください。ダブルエントリーや、同姓同名の別の人なら「別の人として登録する」を押してください。"}</small>`, btns);
       }
       doReg(); return;
     }
@@ -2072,6 +2073,7 @@ function act(a, d){
     }
     case "del": return ask("「" + nm(d.pid) + "」の登録を削除しますか？", "削除する", () => push({ type: "remove", pid: d.pid }));
     case "demo": {
+      if (!testTools()) return;
       // 人数を選んでから入れる
       if (!d.n) return choose("テスト用の選手を何人入れますか？<br><small>何人かは、受付の練習用にわざと未払い・検量まだになっています。</small>",
         [8, 16, 32, 65].map(n => ({ label: n + "人", cls: n === 16 ? "main" : "ghost", fn: () => act("demo", { n }) })));
@@ -2119,7 +2121,18 @@ function act(a, d){
       const all = Object.values(S.players), ok = all.filter(entryOK).length;
       if (ok < all.length) return toast("受付が終わっていない人がいます。先に受付を済ませるか、削除してください");
       const solo = DEFAULT_ORDER.filter(k => all.filter(p => entryOK(p) && p.keys.includes(k)).length === 1);
-      return ask(`受付を締め切って試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${S.ntab}台</b>（${TNAME.slice(0, S.ntab).join("・")}）<br>セミファイナル：<b>${S.semi ? "分ける" : "分けない"}</b>${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}${all.length - ok ? `<br><b class="red">受付が終わっていない ${all.length - ok}人は、トーナメントに入りません。</b><br><small>あとで入金・検量が済んだら、まだ始まっていないクラスには入れます。</small>` : ""}`, "試合開始", () => { ui.tab = "match"; push({ type: "start" }); });
+      // 押したあとに、使う台の数 → セミファイナル → 最後の確認、の順に必ず聞く（見落とさないように）
+      const step1 = () => choose(`<b>使う台は何台にしますか？</b>`,
+        [3, 4].map(n => ({ label: n + "台（" + TNAME.slice(0, n).join("・") + "）", cls: "main", fn: () => step2(n) })));
+      const step2 = n => choose(`<b>セミファイナルを分けますか？</b><br><small>分ける：全クラスの予選のあとに全階級のセミファイナル、そのあと決勝<br>分けない：今までどおり（敗者復活戦の決勝も予選の中でやる）</small><br><br><small>試合が押してきたら、試合の途中でも「分けない」に変えられます。</small>`,
+        [{ label: "分けない", cls: "main", fn: () => step3(n, false) }, { label: "分ける", cls: "main", fn: () => step3(n, true) }]);
+      const step3 = (n, semi) => ask(`この内容で試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${n}台</b>（${TNAME.slice(0, n).join("・")}）<br>セミファイナル：<b>${semi ? "分ける" : "分けない"}</b>${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}`, "試合開始", () => {
+        ui.tab = "match";
+        if (S.ntab !== n) push({ type: "tables", n });
+        if (!!S.semi !== semi) push({ type: "semi", on: semi });
+        push({ type: "start" });
+      });
+      return step1();
     }
     case "pick": {
       const m = S.m[+d.mid]; if (!m || !canInput(m)) return;
@@ -2135,8 +2148,9 @@ function act(a, d){
       return ask(msg, what + "を始める", () => push({ type: "finals" }));
     }
     case "finals2": return ask("全クラスのセミファイナルが終わりました。決勝を始めますか？", "決勝を始める", () => push({ type: "finals2" }));
-    case "sim": return ask("残りの試合を決勝まで全部ランダムで終わらせますか？<br><small>テスト用です。終わったあとは「全部リセット」で最初からやり直せます。</small>", "全部終わらせる", () => push({ type: "simulate" }));
+    case "sim": if (!testTools()) return; return ask("残りの試合を決勝まで全部ランダムで終わらせますか？<br><small>テスト用です。終わったあとは「全部リセット」で最初からやり直せます。</small>", "全部終わらせる", () => push({ type: "simulate" }));
     case "reset": {
+      if (!testTools()) return;
       const msg = "登録も試合結果も、すべて消して最初からにしますか？<br><small>テスト用のボタンです。本番では押さないでください。</small>";
       // 練習モード・お試し版（パスコードのない場所）では、確認だけ
       if (mode !== "gas") return ask(msg, "全部リセット", () => push({ type: "reset" }));
@@ -2189,14 +2203,13 @@ window.addEventListener("offline", () => { online = false; render(); });
 setInterval(() => { if (outbox.length) flush(); }, 10000);
 
 // ---------- 起動 ----------
-// QRコードから開いたとき（URLの最後に ?entry）：いきなり出場登録の画面を出す
-// 運営として使っている端末は、そのまま運営のまま。試合が始まっていたら「選手・観客」の画面にする
+// QRコードから開いたとき（URLの最後に ?entry）：トップページ（出場登録／運営を選ぶ画面）を出す
+// 運営として使っている端末は、そのまま運営のまま
 function openFromQR(){
   let q = ""; try { q = location.search || ""; } catch (e) {}
   if (!/(^|[?&])entry(=|&|$)/.test(q.replace(/^\?/, "&"))) return;
-  if (ui.role === "staff" || ui.practice) return;
-  if (S.started){ ui.role = "viewer"; ui.tab = "match"; }
-  else { ui.role = "entrant"; ui.tab = "self"; }
+  if (ui.role === "staff") return;
+  ui.role = null; ui.desk = null;
   saveRole(); ui.lastHtml = ""; window.scrollTo(0, 0); render();
 }
 function startLocal(){ mode = "local"; loadLocal(); recompute(); dataReady = true; if (isAdmin() && !S.started) ui.tab = "entry"; render(); }
@@ -2208,7 +2221,8 @@ function startLocal(){ mode = "local"; loadLocal(); recompute(); dataReady = tru
     try { ui.pass = localStorage.getItem("aw_pass") || ""; } catch (e) { ui.pass = ""; }
     const timer = setTimeout(() => { if (!dataReady) toast("接続に時間がかかっています。少し待ってください"); }, 10000);
     await poll(); clearTimeout(timer); flush();
-    try { if (localStorage.getItem("aw_practice_on") === "1") startPractice(); } catch (e) {}
+    // 練習モードはなくした：前に練習中のままだったスマホも、本番の画面に戻す
+    try { localStorage.removeItem("aw_practice_on"); } catch (e) {}
     openFromQR();
     // 運営は3秒ごと、見る人は5秒ごとに新しい記録を見に行く（画面を閉じているときは休む）
     let tick = 0;
