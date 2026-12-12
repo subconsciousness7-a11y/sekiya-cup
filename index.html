@@ -837,7 +837,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月8日 23:53";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月13日 02:05";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1829,6 +1829,9 @@ function viewEntry(){
 }
 
 // ---------- 選手が自分で登録する画面 ----------
+// 登録の前の確認（「登録する」を押したあとに出す）と、登録したあとの画面のいちばん下にも残しておく文
+const NOTICE_HTML = `<b>【ご確認ください】</b><br>・大会中に発生したけが・事故・盗難などについて、主催者は応急処置を除き、一切の責任を負いかねます。ご自身の責任において出場されることに同意のうえ、エントリーしてください。<br>・登録したお名前と所属道場はアプリの出場者一覧やトーナメント表に表示されます。`;
+const RULES_HTML = `<b>【試合の方式】</b><br>・決まったトーナメント表は使わず、前の回戦が終わってから次の組み合わせを決めます。同じ道場の人や一度当たった人とはなるべく当たらないようにするためです。<br>・不戦勝は人数が奇数のときの1人だけです。同じ人が続けて不戦勝になることはありません。`;
 function viewSelfEntry(){
   let h = `<div class="card center"><p class="big">出場登録（Entry）</p><p class="sub">名前とクラスを入れて「登録する」を押してください。<br>Enter your name and class, then press Register.</p></div>`;
   const mine = (ui.my || []).filter(p => S.players[p]);
@@ -1844,6 +1847,7 @@ function viewSelfEntry(){
     </div>`; });
   if (!mine.length || ui.selfMore) h += regForm(true);
   else h += `<div class="card center"><button class="btn ghost" data-a="selfmore">もう1人登録する（Register another person）</button></div>`;
+  if (mine.length) h += `<div class="card sub" style="text-align:left;line-height:1.7">${NOTICE_HTML}<br><br>${RULES_HTML}</div>`;
   return h;
 }
 
@@ -2019,7 +2023,7 @@ function act(a, d){
       const lat = v => /^[\x00-\x7F]+$/.test(v);
       const label = p.first ? (lat(p.last) && lat(p.first) ? p.first + " " + p.last : p.last + " " + p.first) : p.last;
       const selfMode = !!d.self;
-      const doReg = () => {
+      const doReg0 = () => {
         ui.f = {}; ui.eR = null; ui.eL = null;
         ["f_last","f_first","f_klast","f_kfirst","f_dojo"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
         const pid = newId();
@@ -2027,6 +2031,9 @@ function act(a, d){
         if (selfMode){ ui.my = (ui.my || []).concat([pid]); saveMy(); ui.selfMore = false; window.scrollTo(0, 0); toast("登録しました。この画面を受付で見せてください"); }
         else { toast("「" + label.trim() + "」を登録しました"); startPay(pid); }  // −75の人は検量から
       };
+      // 選手が自分で登録するときは、登録の前に注意事項に同意してもらう
+      const doReg = selfMode ? () => choose(`<div style="text-align:left;line-height:1.7">${NOTICE_HTML}</div>`,
+        [{ label: "同意して登録する", cls: "main", fn: doReg0 }, { label: "戻る", cls: "ghost", fn: null }], true) : doReg0;
       // 同じ人がもう登録していないか（名前・ふりがなが同じ、空白だけ違う）
       const nz = s => String(s || "").normalize("NFKC").replace(/\s+/g, "").toLowerCase();
       const dups = Object.keys(S.players).filter(id => { const x = S.players[id];
