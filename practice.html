@@ -836,7 +836,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月13日 02:05（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月15日 01:00（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1018,13 +1018,13 @@ function roleLabel(){
 }
 function header(){
   const st = (mode === "db" || mode === "gas") ? (online ? '<span class="live"><i></i>リアルタイム更新中</span>' : '<span class="live off">オフライン</span>')
-    : mode === "local" ? (ui.practice ? '<span class="live off">練習モード</span>' : '<span class="live off">練習用（この端末だけ・本番ではありません）</span>') : '<span class="live off">読み込み中…</span>';
+    : mode === "local" ? (ui.practice ? '<span class="live off">練習モード</span>' : '<span class="live off">練習用</span>') : '<span class="live off">読み込み中…</span>';
   // 更新ボタンは画面の上にも出す（下だけだと気づかれにくいため）
   const rf = ui.role ? `<button class="hdrrf" data-a="refresh">⟳ 更新</button>` : "";
   return `<header><div class="ttl"><small>第3回 関谷塾杯${ui.role ? "　" + roleLabel() : ""}</small>トーナメント表</div><div class="hdrr">${st}${rf}</div></header>`;
 }
 // 練習中は、画面のいちばん上にずっと帯を出す（スクロールしても消えない）
-function practiceBan(){ return ui.practice ? `<div class="practicebar"><span><b>練習中</b>（本番ではありません）</span><button class="x2" data-a="practice" data-v="off">練習をやめる</button></div><div class="practicesp"></div>` : ""; }
+function practiceBan(){ return `<div class="practicebar"><span><b>練習中</b>（本番ではありません・この端末だけ）</span></div><div class="practicesp"></div>`; }
 function banners(){
   let h = "";
   if ((mode === "db" || mode === "gas") && !online) h += `<div class="ban warn">ネットに接続されていません。入力した結果はこの端末に保存して、つながったら自動で送ります。</div>`;
@@ -1348,7 +1348,7 @@ function trackDesk(){
 function render(){
   trackDesk();
   // 練習中は背景の色を変える。文字の大きさも、この端末の設定に合わせる
-  document.body.classList.toggle("practice", !!ui.practice);
+  document.body.classList.toggle("practice", true);
   document.body.classList.toggle("big", !!ui.big);
   const app = document.getElementById("app");
   const FIELDS = ["f_last","f_first","f_klast","f_kfirst","f_dojo","f_search","f_pass","f_reset"];
