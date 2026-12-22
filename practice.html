@@ -185,12 +185,12 @@ svg.lnk .ln{fill:none;stroke:#c9a227;stroke-width:2}svg.lnk .ln.me{stroke:var(--
 </style></head><body><div id="app"></div><div id="toastbox"></div><script>
 // ===== トーナメントの計算部分（全員の画面で同じ結果になるように、操作の記録から毎回計算し直す） =====
 const TABLES = 4;   // 台は最大4台（使う台の数は S.ntab。ふだんは3台、本部が試合開始の前に4台にもできる）
-const CLS = [["S-75","S −75"],["S+75","S +75"],["A","A 無差別"],["B","B 無差別"],["C-75","C −75"],["C+75","C +75"]];
+const CLS = [["WMN","女子 無差別"],["S-75","S −75"],["S+75","S +75"],["A","A 無差別"],["B","B 無差別"],["C-75","C −75"],["C+75","C +75"]];
 const ARMS = [["R","右"],["L","左"]];
 const KEYS = [];
 CLS.forEach(c => ARMS.forEach(a => KEYS.push(c[0] + "_" + a[0])));
 const TNAME = ["Ⅰの台","Ⅱの台","Ⅲの台","Ⅳの台"];
-const CLS_ORDER = ["C-75","C+75","B","A","S-75","S+75"];
+const CLS_ORDER = ["WMN","C-75","C+75","B","A","S-75","S+75"];   // 女子を最初に
 // 左を全部先に → そのあと右
 const DEFAULT_ORDER = [...CLS_ORDER.map(c => c + "_L"), ...CLS_ORDER.map(c => c + "_R")];
 const POOL = { W: "本戦", L: "敗者復活戦", SF: "セミファイナル", F: "決勝", F2: "決勝 2試合目" };
@@ -237,7 +237,7 @@ function feeOf(p){
 }
 function handOf(p){ return feeOf(p) === FEE_TWO ? "ツーハンド" : "ワンハンド"; }
 // 1人だけのクラスの、ひとつ上のクラス（S +75 はなし）
-const UP = { "C-75": ["C+75"], "C+75": ["B"], "B": ["A"], "A": ["S-75", "S+75"], "S-75": ["S+75"], "S+75": [] };
+const UP = { "WMN": [], "C-75": ["C+75"], "C+75": ["B"], "B": ["A"], "A": ["S-75", "S+75"], "S-75": ["S+75"], "S+75": [] };
 function upKeys(k){ const i = k.lastIndexOf("_"); return (UP[k.slice(0, i)] || []).map(c => c + "_" + k.slice(i + 1)); }
 // 試合開始のあとで、まだ相談が終わっていない「1人だけのクラス」
 function soloKeys(S){ return S.started ? DEFAULT_ORDER.filter(k => Object.keys(S.br[k].ent).length === 1 && !S.soloAck[k] && !begun(S, k)) : []; }
@@ -836,7 +836,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月22日 16:20（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月23日 01:00（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1051,7 +1051,7 @@ function soloPanel(ks){
     const ups = upKeys(k);
     const before = feeOf(pl), rest = pl.keys.filter(x => x !== k), after = rest.length ? FEE_ONE : 0, refund = before - after;
     h += `<div class="solorow"><div><b>${esc(keyLabel(k))}</b>：<b class="big2">${rubyName(pl, true)} さん</b>（受付番号 ${noOf(pl)}）${pl.dojo ? `<span class="dj">${esc(pl.dojo)}</span>` : ""}</div>
-      ${ups.length ? `<div class="sm">相談：「${ups.map(keyLabel).join("」か「")}」に出てもらえますか？</div>` : `<div class="sm red">S +75 より上のクラスはありません。どうするかは運営で相談してください。</div>`}
+      ${ups.length ? `<div class="sm">相談：「${ups.map(keyLabel).join("」か「")}」に出てもらえますか？</div>` : `<div class="sm red">${esc(keyLabel(k))}より上のクラスはありません。「出ない（返金）」か「このままにする（試合なしで1位）」を選んでください。</div>`}
       <div class="solobtns">${ups.map(u => begun(S, u) ? `<button class="btn ghost" disabled>${esc(keyLabel(u))}に移す（もう試合が始まっています）</button>`
           : `<button class="btn main" data-a="solomove" data-pid="${pid}" data-k="${k}" data-v="${u}">${esc(keyLabel(u))}に移す</button>`).join("")}
         <button class="btn ghost" data-a="solodrop" data-pid="${pid}" data-k="${k}">出ない（${refund.toLocaleString()}円を返金）</button>
