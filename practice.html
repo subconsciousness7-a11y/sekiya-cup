@@ -836,7 +836,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月15日 01:00（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月22日 16:20（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1164,8 +1164,8 @@ function viewDesk(){
   if (i >= S.ntab){
     const mid = S.tables[i];
     if (mid != null) return h + `<div class="card center"><p class="big">${TNAME[i]}は、この試合で終わりです</p><p class="sub">本部が台の数を減らしました。この試合の結果を入れたら、${TNAME[i]}には次の試合は入りません。</p></div>${matchCard(S.m[mid], "いまの試合")}`;
-    return h + `<div class="card center"><p class="big">${TNAME[i]}は使わなくなりました</p><p class="sub">本部が台の数を${S.ntab}台に減らしました。ほかの台を手伝うときは「担当を変える」を押してください。</p>
-      <button class="btn main" data-a="pickmode" data-v="table">担当を変える</button></div>`;
+    return h + `<div class="card center"><p class="big">${TNAME[i]}は使わなくなりました</p><p class="sub">本部が台の数を${S.ntab}台に減らしました。ほかの台を手伝うときは「台を選び直す」を押してください。</p>
+      <button class="btn main" data-a="pickmode" data-v="table">台を選び直す</button></div>`;
   }
   if (k && used(S, k) && prelimDone(S.br[k])){
     h += `<div class="card center"><p class="big">${esc(keyLabel(k))}の予選が終わりました</p><p class="sub">次に${TNAME[i]}でやるクラスを選んでください。</p>
@@ -1308,7 +1308,7 @@ function cancelEntry(pid){
 function footer(){
   if (mode === "loading" || !ui.role) return "";
   let h = `<footer class="foot">`;
-  if (isDesk()) h += `<button class="btn sm2" data-a="pickmode" data-v="table">担当を変える</button>`;
+  if (isDesk()) h += `<button class="btn sm2" data-a="pickmode" data-v="table">台を選び直す</button>`;
   h += `<button class="btn sm2" data-a="role" data-v="">トップページに戻る</button>`;
   if (ui.role === "staff") h += `<button class="btn sm2 help" data-a="help">困ったとき</button>`;
   h += `<button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button>`;
