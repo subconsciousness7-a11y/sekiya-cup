@@ -210,6 +210,7 @@ function freshState(){
   S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.autoAssign = false; S.idle = Array(TABLES).fill(0); S.soloAck = {};
   S.ntab = 3;   // 使う台の数
   S.semi = false;   // セミファイナルを分けるか（試合開始の前に本部が決める）
+  S.pairs = {};   // 指名戦：クラス・腕ごとに、1回戦で必ず当てる [選手, 選手] の組
   return S;
 }
 
@@ -367,6 +368,23 @@ function apply(S, ev){
     }
     // 1人だけのクラスを「このまま（試合なしで1位）」にする
     case "soloack": S.soloAck[ev.k] = true; break;
+    // 指名戦：このクラス・この腕の1回戦で、この2人を必ず当てる（そのクラスの試合が始まる前だけ）
+    case "pair": {
+      const k = ev.k, a = ev.a, c = ev.b;
+      if (!KEYS.includes(k) || !a || !c || a === c || pairLocked(S, k)) return;
+      const inK = p => S.players[p] && (S.players[p].keys.includes(k) || entryKeys(S.players[p].en).includes(k));
+      if (!inK(a) || !inK(c)) return;
+      const list = (S.pairs[k] || []).filter(([x, y]) => ![a, c].includes(x) && ![a, c].includes(y));
+      list.push([a, c]); S.pairs[k] = list;
+      if (S.started) rebuild(S, k);
+      break;
+    }
+    case "unpair": {
+      const k = ev.k; if (!KEYS.includes(k) || pairLocked(S, k)) return;
+      S.pairs[k] = (S.pairs[k] || []).filter(([x, y]) => !((x === ev.a && y === ev.b) || (x === ev.b && y === ev.a)));
+      if (S.started) rebuild(S, k);
+      break;
+    }
     // 使う台の数（3台か4台）。試合中でも変えられる
     // 減らしたとき：なくなる台でやっている試合はそのまま最後まで。そのあとは新しい試合を入れない。入っていたクラスは「順番待ち」に戻す
     // セミファイナルを分けるか。試合開始の前はいつでも。試合中は semiCanOff / semiCanOn のときだけ
@@ -431,6 +449,8 @@ function apply(S, ev){
   }
 }
 
+// 指名戦を変えられないとき：そのクラスに台を割り当てた、または試合が始まった
+function pairLocked(S, k){ return begun(S, k) || (S.claim || []).includes(k) || (S.tableKey || []).includes(k); }
 function finish(S, m, w, t, wd){
   m.st = "d"; m.w = w; m.wd = !!wd; m.te = t;
   if (m.table != null){ S.tables[m.table] = null; S.idle[m.table] = t; }
@@ -570,6 +590,13 @@ function lPick(S, b, L){
 
 function makeRound(S, b, ids, pool, rng, t){
   const R = b.rounds[pool];
+  // 指名戦：本戦の1回戦だけ。2人ともこのクラスにいるときだけ使う
+  const fixed = [];
+  if (pool === "W" && !R.length && S.pairs && (S.pairs[b.k] || []).length){
+    const taken = new Set();
+    S.pairs[b.k].forEach(([x, y]) => { if (ids.includes(x) && ids.includes(y) && !taken.has(x) && !taken.has(y)){ fixed.push([x, y]); taken.add(x); taken.add(y); } });
+    ids = ids.filter(p => !taken.has(p));
+  }
   let arr;
   if (pool === "W" && R.length){
     // 前の回戦の並び順のまま勝ち上がった人を並べる（トーナメント表の形になるように）
@@ -634,11 +661,15 @@ function makeRound(S, b, ids, pool, rng, t){
     best = improve(pool2);
   }
   const round = [];
+  fixed.forEach(([x, y]) => {
+    const m = { id: S.m.length, k: b.k, pool, a: x, b: y, st: "q", table: null, w: null, t0: t, rd: R.length, fixed: true };
+    S.m.push(m); round.push({ mid: m.id });
+  });
   for (let j = 0; j < best.length; j += 2){
     const m = { id: S.m.length, k: b.k, pool, a: best[j], b: best[j + 1], st: "q", table: null, w: null, t0: t, rd: R.length };
     S.m.push(m); round.push({ mid: m.id });
   }
-  if (byeP) round.splice(Math.min(round.length, arr ? Math.floor(byePos / 2) : round.length), 0, { bye: byeP });
+  if (byeP) round.splice(Math.min(round.length, fixed.length + (arr ? Math.floor(byePos / 2) : round.length)), 0, { bye: byeP });
   R.push(round);
 }
 
@@ -836,7 +867,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月23日 01:00（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月27日 15:05（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1080,7 +1111,7 @@ function matchCard(m, title){
     return can
     ? `<button class="pl tap ${c}" data-a="pick" data-mid="${m.id}" data-w="${p}">${tag}${nm(p, m.k)}${rec(m.k, p)}<small>勝ちならタップ</small></button>`
     : `<div class="pl ${c}">${tag}${nm(p, m.k)}${rec(m.k, p)}</div>`; };
-  return `<div class="mc"><div class="mh"><b>${title}</b><span>${esc(keyLabel(m.k))}</span>${poolBadge(m.pool)}</div>
+  return `<div class="mc"><div class="mh"><b>${title}</b><span>${esc(keyLabel(m.k))}</span>${poolBadge(m.pool)}${m.fixed && isAdmin() ? '<span class="sm">指名戦</span>' : ""}</div>
     <div class="vs">${side(red, "red")}<span class="v">VS</span>${side(blue, "blue")}</div></div>`;
 }
 // 次の試合などの「赤 vs 青」の短い表示
@@ -1326,7 +1357,7 @@ function modal(){
   // ボタンが3つ以上（縦に並ぶ）ときは「やめる」をいちばん下に。2つのときは左に「やめる」
   const many = modalBtns.length > 2;
   const btns = modalBtns.slice().sort((a, b) => many ? (a.fn ? 0 : 1) - (b.fn ? 0 : 1) : (a.fn ? 1 : 0) - (b.fn ? 1 : 0));
-  return h + `<div class="ov"><div class="md"><div class="mdt">${modalText}</div><div class="mb ${btns.length > 2 ? "col2" : ""}">${btns.map(b => `<button class="btn ${b.cls}" data-a="mbtn" data-i="${modalBtns.indexOf(b)}">${b.label}</button>`).join("")}</div></div></div>`;
+  return h + `<div class="ov"><div class="md"><div class="mdt">${modalText}</div><div class="mb ${btns.length > 2 ? "col2" : ""}">${btns.map(b => `<button class="btn ${b.cls}" data-a="mbtn" data-i="${modalBtns.indexOf(b)}" ${b.dis ? "disabled" : ""}>${b.label}</button>`).join("")}</div></div></div>`;
 }
 
 // 待っていた台に試合が入ったら、しばらく光らせて知らせる
@@ -1577,7 +1608,7 @@ function box(m){
   const row = p => brRow(p, m.k, m.st === "d" ? (m.w === p ? "win" : "lose") : "", m.st === "d" && m.w === p ? "<i>勝</i>" : "");
   const tag = m.st === "p" ? `<div class="bt now">${TNAME[m.table]}で試合中</div>` : m.st === "q" ? `<div class="bt">待ち</div>` : m.wd ? `<div class="bt">棄権</div>` : "";
   const fx = isAdmin() && m.st === "d" && !m.wd && m.evId ? `<button class="bfix" data-a="fix" data-mid="${m.id}">修正する</button>` : "";
-  return `<div class="bx ${m.st === "p" ? "playing" : ""}">${m.pool === "F2" ? '<div class="bt">決勝 2試合目</div>' : m.pool === "SF" ? '<div class="bt">セミファイナル</div>' : m.pool === "F" && S.semi ? '<div class="bt">決勝</div>' : ""}${row(m.a)}${row(m.b)}${tag}${fx}</div>`;
+  return `<div class="bx ${m.st === "p" ? "playing" : ""}">${m.pool === "F2" ? '<div class="bt">決勝 2試合目</div>' : m.pool === "SF" ? '<div class="bt">セミファイナル</div>' : m.pool === "F" && S.semi ? '<div class="bt">決勝</div>' : ""}${m.fixed && isAdmin() ? '<div class="bt">指名戦</div>' : ""}${row(m.a)}${row(m.b)}${tag}${fx}</div>`;
 }
 // まだ決まっていない試合の枠
 function tbdBox(txt){ return `<div class="bx tbd"><div class="tbdtxt">${txt || "前の回戦が終わったら決まります"}</div></div>`; }
@@ -1820,11 +1851,22 @@ function viewEntry(){
   }
   ps.forEach(p => { const pl = S.players[p];
     h += `<div class="row prow"><span class="pno">${noOf(pl)}</span><span class="grow"><b>${rubyName(pl, true)}</b>${pl.dojo ? `<span class="dj">${esc(pl.dojo)}</span>` : ""}<br><span class="sm">${esc(entryText(pl))}</span>
-      ${isAdmin() ? `<div class="bdgs">${statusBadges(pl)}</div>` : ""}</span>
-      ${isAdmin() ? `<span class="pbtns">${needWeigh(pl) && !pl.weighed ? `<button class="x2 payb" data-a="weigh" data-pid="${p}">検量</button>` : !pl.paid ? `<button class="x2 payb" data-a="pay" data-pid="${p}">入金</button>` : ""}<button class="x2" data-a="edit" data-pid="${p}">修正する</button>${!S.started || pl.excluded ? `<button class="x" data-a="del" data-pid="${p}">削除</button>` : ""}</span>` : ""}</div>`; });
+      ${isAdmin() ? `<div class="bdgs">${statusBadges(pl)}</div>${pairText(p, sel)}` : ""}</span>
+      ${isAdmin() ? `<span class="pbtns">${needWeigh(pl) && !pl.weighed ? `<button class="x2 payb" data-a="weigh" data-pid="${p}">検量</button>` : !pl.paid ? `<button class="x2 payb" data-a="pay" data-pid="${p}">入金</button>` : ""}<button class="x2" data-a="edit" data-pid="${p}">修正する</button>${(sel === "all" ? pairKeys(p).length : pairKeys(p).includes(sel)) ? `<button class="x2" data-a="pairadd" data-pid="${p}" data-k="${sel !== "all" ? sel : ""}">指名戦</button>` : ""}${!S.started || pl.excluded ? `<button class="x" data-a="del" data-pid="${p}">削除</button>` : ""}</span>` : ""}</div>`; });
   h += `</div>`;
   if (isAdmin() && ui.recMode === "yes") h += statusHtml;
   return h;
+}
+
+// 指名戦（初戦の指名）
+function pairInK(k){ return Object.keys(S.players).filter(p => { const pl = S.players[p]; return !(S.started && pl.excluded) && (pl.keys.includes(k) || (!S.started && entryKeys(pl.en).includes(k))); }); }
+// この人が指名戦にできるクラス（まだ試合が始まっていなくて、ほかに相手がいるクラス）
+function pairKeys(p){ const pl = S.players[p]; if (!pl || (S.started && pl.excluded)) return []; return entryKeys(pl.en).filter(k => !pairLocked(S, k) && pairInK(k).includes(p) && pairInK(k).length >= 2); }
+function pairOf(p, k){ const x = ((S.pairs && S.pairs[k]) || []).find(([a, b]) => a === p || b === p); return x ? (x[0] === p ? x[1] : x[0]) : null; }
+function pairText(p, sel){
+  const pl = S.players[p]; if (!pl) return "";
+  // クラスを選んで見ているときは、そのクラスの指名戦だけ出す
+  return entryKeys(pl.en).filter(k => !sel || sel === "all" || k === sel).map(k => { const o = pairOf(p, k); return o && S.players[o] ? `<div class="sm" style="margin-top:4px"><b class="red">指名戦</b> ${esc(keyLabel(k))}：vs ${esc(S.players[o].full)}</div>` : ""; }).join("");
 }
 
 // ---------- 選手が自分で登録する画面 ----------
@@ -1891,6 +1933,27 @@ function act(a, d){
     case "pay": return startPay(d.pid);
     case "weigh": return askWeigh(d.pid);
     case "selfmore": ui.selfMore = true; break;
+    case "pairadd": {
+      const a = d.pid, pl = S.players[a]; if (!pl) return;
+      const lab = p => S.players[p].full + (S.players[p].dojo ? "（" + S.players[p].dojo + "）" : "");
+      const pickOpp = k => {
+        if (pairLocked(S, k)) return toast("このクラスはもう台が決まっているので、指名戦は変えられません");
+        const now = pairOf(a, k);
+        // すでに指名戦が決まっている人：やめるだけ（相手を変えるときは、やめてから選び直す）
+        if (now) return choose(`<b>${esc(lab(a))}</b> さんは<br><b>${esc(lab(now))}</b> さんと指名戦です<br><small>${esc(keyLabel(k))}<br>相手を変えるときは、いったん「指名戦をやめる」を押してから、選び直してください。</small>`,
+          [{ label: "指名戦をやめる", cls: "main", fn: () => ask(`${esc(keyLabel(k))} の指名戦<br><b>${esc(lab(a))}</b> vs <b>${esc(lab(now))}</b><br>をやめますか？`, "指名戦をやめる", () => { push({ type: "unpair", k, a, b: now }); toast("指名戦をやめました"); }) }, { label: "閉じる", cls: "ghost", fn: null }], true);
+        const ids = playerSort(pairInK(k)).filter(p => p !== a);
+        const free = ids.filter(p => !pairOf(p, k)), taken = ids.filter(p => pairOf(p, k));
+        if (!free.length) return toast("選べる相手がいません（ほかの人は全員、指名戦が決まっています）");
+        return choose(`<b>${esc(lab(a))}</b> さんの指名戦の相手を選んでください<br><small>${esc(keyLabel(k))} の1回戦で必ず当たります${taken.length ? "<br>灰色の人は、ほかの人と指名戦が決まっているので選べません。変えるときは、その人の「指名戦」ボタンから先にやめてください。" : ""}</small>`,
+          free.map(p => ({ label: lab(p), cls: "ghost", fn: () => ask(`${esc(keyLabel(k))} の1回戦で<br><b>${esc(lab(a))}</b><br>vs<br><b>${esc(lab(p))}</b><br>を必ず当てますか？<br><small>2回戦からは、いつもどおり自動で組み合わせます。</small>`, "指名戦にする", () => { push({ type: "pair", k, a, b: p }); toast("指名戦にしました"); }) }))
+          .concat(taken.map(p => ({ label: lab(p) + "<br><small>指名戦：vs " + esc(S.players[pairOf(p, k)].full) + "</small>", cls: "ghost", dis: true, fn: null }))));
+      };
+      if (d.k) return pickOpp(d.k);
+      const ks = pairKeys(a); if (!ks.length) return toast("指名戦にできるクラスがありません");
+      if (ks.length === 1) return pickOpp(ks[0]);
+      return choose(`<b>${esc(lab(a))}</b> さんの、どのクラスを指名戦にしますか？`, ks.map(k => ({ label: keyLabel(k) + (pairOf(a, k) ? "（指名戦：vs " + S.players[pairOf(a, k)].full + "）" : ""), cls: "ghost", fn: () => pickOpp(k) })));
+    }
     case "who": ui.who = d.p ? { p: d.p, k: d.k } : null; render(); if (d.p){ const c = document.getElementById("whocard"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); } return;
     case "semi": {
       const on = d.v === "1"; if (!!S.semi === on) return;
