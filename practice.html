@@ -207,7 +207,7 @@ function pk(a, b){ return a < b ? a + "|" + b : b + "|" + a; }
 function freshState(){
   const S = { players: {}, br: {}, m: [], tables: Array(TABLES).fill(null), started: false, finals: false, lastEnd: {}, finalOrder: [] };
   KEYS.forEach(k => S.br[k] = { k, ent: {}, elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, semiReady: false, hasSF: false, champ: null, second: null, third: null, hasF: false });
-  S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.autoAssign = false; S.idle = Array(TABLES).fill(0); S.soloAck = {};
+  S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.help = Array(TABLES).fill(null); S.autoAssign = false; S.idle = Array(TABLES).fill(0); S.soloAck = {};
   S.ntab = 3;   // 使う台の数
   S.semi = false;   // セミファイナルを分けるか（試合開始の前に本部が決める）
   S.pairs = {};   // 指名戦：クラス・腕ごとに、1回戦で必ず当てる [選手, 選手] の組
@@ -399,7 +399,7 @@ function apply(S, ev){
     }
     case "tables": {
       const n = ev.n; if (n !== 3 && n !== 4) return;
-      if (n < S.ntab) for (let i = n; i < TABLES; i++){ S.claim[i] = null; S.tableKey[i] = null; }
+      if (n < S.ntab) for (let i = n; i < TABLES; i++){ S.claim[i] = null; S.tableKey[i] = null; S.help[i] = null; }
       S.ntab = n; break;
     }
     case "pay": { const p = S.players[ev.pid]; if (!p) return; p.paid = ev.method === "paypay" ? "paypay" : "cash"; lateJoin(S, ev.pid); break; }
@@ -408,9 +408,19 @@ function apply(S, ev){
     case "unweigh": { const p = S.players[ev.pid]; if (!p || (S.started && !p.excluded)) return; p.weighed = false; break; }
     case "simulate": simulateAll(S, ev); break;
     case "autoassign": S.autoAssign = !!ev.on; break;
+    // 手伝いの台：空いている台が、ほかの台で試合中のクラスを手伝う（同じクラスを2つ以上の台で回す）
+    case "help": {
+      const k = ev.k, i = ev.table;
+      if (!KEYS.includes(k) || !(i >= 0 && i < S.ntab) || !used(S, k) || prelimDone(S.br[k])) return;
+      if (!helpOK(S, k, i)) return;
+      S.claim[i] = null; S.help[i] = k; break;
+    }
+    case "unhelp": { const i = ev.table; if (i >= 0 && i < TABLES){ S.help[i] = null; S.tableKey[i] = null; } break; }
     case "claim": {
       // 運営が「このクラスをこの台でやる」と選んだ
       const k = ev.k, i = ev.table;
+      if (S.help[i] === k) return;   // 手伝い中の台の担当が同じクラスを選んだだけ（もとの台の担当はそのまま）
+      S.help[i] = null;
       if (!KEYS.includes(k) || !(i >= 0 && i < S.ntab) || !used(S, k) || prelimDone(S.br[k])) return;
       if (!claimOK(S, k, i)) return;
       for (let j = 0; j < S.ntab; j++) if (S.claim[j] === k) S.claim[j] = null;
@@ -682,6 +692,18 @@ function canStart(S, k){
   if (S.tableKey.includes(otherArm(k))) return false;
   return true;
 }
+// 手伝いの台：この台（i）が、クラス k を手伝えるか
+// ・k がほかの台で試合中　・この台が空いている（試合中でなく、ほかのクラスの途中でもない）
+function helpOK(S, k, i){
+  if (S.tables[i] != null && S.m[S.tables[i]].k !== k) return false;
+  const own = S.claim[i] || (S.help[i] ? null : S.tableKey[i]);
+  if (own && own !== k && used(S, own) && !prelimDone(S.br[own])) return false;
+  return S.tableKey.some((x, j) => j !== i && x === k && !S.help[j]) || S.claim.some((x, j) => j !== i && x === k);
+}
+// このクラスを、いくつの台で回しているか
+function sharedN(S, k){ if (!k || !used(S, k) || prelimDone(S.br[k])) return 0; return S.tableKey.filter((x, j) => x === k && j < S.ntab).length; }
+// このクラスを手伝える台（本部の画面で使う）
+function helpKeys(S, i){ return S.order.filter(k => used(S, k) && !prelimDone(S.br[k]) && S.help[i] !== k && helpOK(S, k, i)); }
 // 運営が選んでよいクラスか（右は同じクラスの左が終わってから、同じクラスの右と左は同時にやらない）
 function claimOK(S, k, i){
   if (k.endsWith("_R") && used(S, otherArm(k)) && !prelimDone(S.br[otherArm(k)])) return false;
@@ -714,8 +736,10 @@ function assign(S){
   for (const i of order){
     if (S.tables[i] != null) continue;
     let k;
+    if (S.help[i] && prelimDone(S.br[S.help[i]])) S.help[i] = null;   // 手伝っていたクラスの予選が終わったら、手伝いも終わり
     if (S.claim[i] && prelimDone(S.br[S.claim[i]])) S.claim[i] = null;
-    if (S.claim[i]){ k = S.claim[i]; S.tableKey[i] = k; }
+    if (S.help[i]){ k = S.help[i]; S.tableKey[i] = k; }
+    else if (S.claim[i]){ k = S.claim[i]; S.tableKey[i] = k; }
     else {
       k = S.tableKey[i];
       if (!k || prelimDone(S.br[k]) || S.claim.includes(k)){
@@ -867,7 +891,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月27日 15:05（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月29日 17:30（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1179,7 +1203,7 @@ function viewTablePick(){
     const busy = !mine && cur && !prelimDone(S.br[cur]);
     const playing = S.tables[i] != null && S.m[S.tables[i]].k !== k;
     const dis = busy || playing;
-    const st = mine ? `<span class="os now">このクラスを試合中（引き継ぐ）</span>` : dis ? `<span class="os done">${esc(keyLabel(S.m[S.tables[i]] ? S.m[S.tables[i]].k : cur))}の試合中</span>` : `<span class="os wait">空いています</span>`;
+    const st = mine && sharedN(S, k) > 1 ? `<span class="os now">このクラスを進行中（${sharedN(S, k)}つの台に分けて）</span>` : mine ? `<span class="os now">このクラスを試合中（引き継ぐ）</span>` : dis ? `<span class="os done">${esc(keyLabel(S.m[S.tables[i]] ? S.m[S.tables[i]].k : cur))}の試合中</span>` : `<span class="os wait">空いています</span>`;
     h += `<button class="cpick" data-a="picktbl" data-v="${i}" ${dis ? "disabled" : ""}><b>${TNAME[i]}</b>${st}</button>`;
   }
   return h + `<button class="btn ghost" data-a="pickmode" data-v="table">クラスを選び直す</button></div>`;
@@ -1214,7 +1238,9 @@ function viewDesk(){
     else if (mid != null) h += `<div class="card center"><p class="big">前のクラスの試合が残っています</p><p class="sub">${esc(keyLabel(S.m[mid].k))}の試合が終わると、${esc(keyLabel(k))}が始まります。</p></div>`;
     else h += `<div class="card center"><p class="big">次の試合を待っています</p>${waitReason(i, k)}</div>`;
     const q = tableQueue(S, i).filter(m => m.k === k);
-    if (q.length) h += `<div class="card"><div class="lbl">この台の次の試合</div>${q.slice(0, 3).map((m, j) => `<div class="row"><span class="n">${j + 1}</span><span class="grow">${vsTxt(m)}</span><span class="sm">${POOL[m.pool]}</span></div>`).join("")}</div>`;
+    const shared = sharedN(S, k) > 1;
+    if (shared) h = h.replace('</div>', `</div><div class="card center sub">「${esc(keyLabel(k))}」は、<b>${sharedN(S, k)}つの台に分けて進行中</b>です。<br>次の試合は、空いた台から順に入ります。</div>`);
+    if (q.length) h += `<div class="card"><div class="lbl">${shared ? "このクラスの次の試合（空いた台から順に入ります）" : "この台の次の試合"}</div>${q.slice(0, 3).map((m, j) => `<div class="row"><span class="n">${j + 1}</span><span class="grow">${vsTxt(m)}</span><span class="sm">${POOL[m.pool]}</span></div>`).join("")}</div>`;
   }
   const done = S.m.filter(m => m.st === "d" && m.table === i && (m.pool === "W" || m.pool === "L")).sort((x, y) => (y.te || 0) - (x.te || 0)).slice(0, 6);
   if (done.length) h += `<div class="card"><div class="lbl">この台の最近の結果（まちがえたら「修正する」）</div>${done.map(m => resultRow(m, true)).join("")}</div>`;
@@ -1449,7 +1475,7 @@ function viewMatch(){
       if (i >= S.ntab && S.tables[i] == null) continue;   // 使わない台（試合が残っているときだけ出す）
       const mid = S.tables[i], c = S.tableKey[i];
       const left = c && !prelimDone(S.br[c]) ? remainingPrelim(S, c) : 0;
-      h += `<div class="tg"><div class="th"><b>${TNAME[i]}</b>${i >= S.ntab ? `<span class="sm red">この試合で終わり</span>` : ""}${c ? `<span class="tk">${esc(keyLabel(c))}</span>` : `<span class="sm">${isAdmin() ? "クラス未選択" : "準備中"}</span>`}${left ? `<span class="sm">あと約${left}試合</span>` : ""}${isAdmin() ? `<button class="x2 thb" data-a="hqpick" data-v="${i}">クラスを選ぶ</button>` : ""}</div>`;
+      h += `<div class="tg"><div class="th"><b>${TNAME[i]}</b>${i >= S.ntab ? `<span class="sm red">この試合で終わり</span>` : ""}${c ? `<span class="tk">${esc(keyLabel(c))}</span>` : `<span class="sm">${isAdmin() ? "クラス未選択" : "準備中"}</span>`}${left ? `<span class="sm">あと約${left}試合</span>` : ""}${c && sharedN(S, c) > 1 ? `<span class="sm red">${sharedN(S, c)}つの台に分けて進行中</span>` : ""}${isAdmin() ? (S.help[i] ? `<button class="x2 thb" data-a="unhelp" data-v="${i}">手伝いをやめる</button>` : `<button class="x2 thb" data-a="hqpick" data-v="${i}">クラスを選ぶ</button>${helpKeys(S, i).length ? `<button class="x2 thb" data-a="helppick" data-v="${i}">進行中の台を手伝う</button>` : ""}`) : ""}</div>`;
       h += mid == null ? `<div class="mc empty"><div class="sub center" style="padding-top:12px">${isAdmin() ? "空き" : "次の試合の準備中"}</div>${c && !prelimDone(S.br[c]) ? `<div class="center" style="padding:0 12px">${waitReason(i, c)}</div>` : ""}</div>` : matchCard(S.m[mid], "いまの試合");
       const q = tableQueue(S, i);
       if (q.length) h += `<div class="nx"><span class="sm">次</span>${q.slice(0, 4).map(m => `<span>${vsTxt(m)}<small>${esc(keyLabel(m.k))}・${POOL[m.pool]}</small></span>`).join("")}</div>`;
@@ -2065,6 +2091,14 @@ function act(a, d){
       ui.desk = null; ui.step = "class"; ui.fixedTable = null; ui.hqPick = false; window.scrollTo(0, 0); break;
     case "nextcls": ui.fixedTable = ui.desk; ui.desk = null; ui.step = "class"; window.scrollTo(0, 0); break;
     case "hqpick": ui.fixedTable = +d.v; ui.hqPick = true; ui.desk = null; ui.step = "class"; window.scrollTo(0, 0); break;
+    case "helppick": {
+      const i = +d.v, ks = helpKeys(S, i);
+      if (!ks.length) return toast("手伝えるクラスがありません");
+      const where = k => { const j = S.tableKey.findIndex((x, n) => n !== i && x === k && !S.help[n]); return j >= 0 ? TNAME[j] : TNAME[S.claim.indexOf(k)]; };
+      return choose(`<b>${TNAME[i]}</b>で、どの台を手伝いますか？<br><small>手伝う台と同じクラスを、${TNAME[i]}でも進めます。次の試合は、空いた台から順に入ります。<br>そのクラスの予選が終わると、手伝いも自動で終わります。</small>`,
+        ks.map(k => ({ label: where(k) + "（" + esc(keyLabel(k)) + "）", cls: "ghost", fn: () => { push({ type: "help", table: i, k }); toast(TNAME[i] + "で" + where(k) + "を手伝います"); } })));
+    }
+    case "unhelp": { const i = +d.v; return ask(`<b>${TNAME[i]}</b>の手伝いをやめますか？<br><small>${S.tables[i] != null ? "いまの試合は、そのまま最後までやって結果を入れてください。そのあとは、この台に次の試合は入りません。" : "この台には、次の試合は入らなくなります。"}</small>`, "手伝いをやめる", () => { push({ type: "unhelp", table: i }); toast("手伝いをやめました"); }); }
     case "pickcls": {
       ui.pendKey = d.v;
       if (ui.fixedTable != null) return confirmClaim(d.v, ui.fixedTable);
