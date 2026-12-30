@@ -6,7 +6,7 @@
 <style>
 :root{--ink:#16181d;--sub:#6b7280;--line:#e5e7eb;--bg:#f4f5f7;--card:#fff;--red:#d62d2d;--navy:#1d2a44;--w:#1f6feb;--l:#e07b00;--ok:#1a8f4e}
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans JP",system-ui,sans-serif;background:var(--bg);color:var(--ink);-webkit-text-size-adjust:100%}
-#app{max-width:760px;margin:0 auto;padding-bottom:130px}
+#app{max-width:760px;margin:0 auto;padding-bottom:180px}
 header{background:var(--navy);color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ttl{font-weight:900;font-size:20px;line-height:1.2}.ttl small{display:block;font-size:12px;font-weight:500;opacity:.75}
 .live{font-size:12px;background:rgba(255,255,255,.12);padding:5px 10px;border-radius:99px;white-space:nowrap;display:flex;align-items:center;gap:6px}
@@ -99,7 +99,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .ban{background:#eef0f3;color:var(--ink);font-size:13px;padding:8px 12px;text-align:center}.ban.warn{background:#fff3cd;color:#7a5600;font-weight:700}
 .bfix{display:block;width:100%;border:0;border-top:1px solid var(--line);background:#fff;color:var(--red);font:inherit;font-size:11px;padding:3px}
 .red{color:var(--red)}.mb.col2{flex-direction:column}
-.foot{flex-wrap:wrap}
+.foot{flex-wrap:wrap}.frow{display:flex;flex-wrap:wrap;gap:6px;width:100%;max-width:480px}.frow .btn.sm2{flex:1 1 auto;padding:10px 7px;white-space:nowrap}.btn.sm2.refresh{background:#1d2a44;color:#fff}.foot .btn.sm2.bigbtn{background:#e8f0fe;color:#1a4fb4}.foot .btn.sm2.paceon{background:#b45309;color:#fff}.warnov{z-index:60}.warnov .mdt{text-align:center;font-weight:700;margin-bottom:14px}.pacel{text-align:left}.pacel b{display:block;font-size:17px}.pacel i{font-style:normal;font-size:13px;margin-left:8px}.pacel span{display:block;font-size:13px;line-height:1.5;font-weight:400;margin-top:2px}.md:has(.pacegb){padding:14px 16px}.md:has(.pacegb) .mb{gap:8px;margin-top:10px}.md:has(.pacegb) .btn{margin:0;padding:9px 14px}.pacetx{margin-top:6px;font-size:15px;line-height:1.5}.pacegb{margin-top:8px;font-size:14px;line-height:1.45}.pacegb b,.pacegb span{display:block}.pacegb span{margin-bottom:4px;font-size:13.5px}
 .cpick{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:2px solid var(--line);background:#fff;border-radius:14px;padding:14px;margin-top:10px;font:inherit;cursor:pointer;flex-wrap:wrap}
 .cpick b{font-size:19px}.cpick .os{margin:0 0 0 auto}.cpick:disabled{opacity:.45}.cpick.rec{border-color:var(--red);background:#fff8f8}
 .os.rec{background:var(--red);color:#fff}.thb{margin-left:auto}.center{text-align:center}
@@ -207,7 +207,7 @@ function pk(a, b){ return a < b ? a + "|" + b : b + "|" + a; }
 function freshState(){
   const S = { players: {}, br: {}, m: [], tables: Array(TABLES).fill(null), started: false, finals: false, lastEnd: {}, finalOrder: [] };
   KEYS.forEach(k => S.br[k] = { k, ent: {}, elim: [], played: {}, byes: [], rounds: { W: [], L: [] }, elimRd: {}, ready: false, semiReady: false, hasSF: false, champ: null, second: null, third: null, hasF: false });
-  S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.help = Array(TABLES).fill(null); S.autoAssign = false; S.idle = Array(TABLES).fill(0); S.soloAck = {};
+  S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.help = Array(TABLES).fill(null); S.autoAssign = false; S.pace = 5; S.idle = Array(TABLES).fill(0); S.soloAck = {};
   S.ntab = 3;   // 使う台の数
   S.semi = false;   // セミファイナルを分けるか（試合開始の前に本部が決める）
   S.pairs = {};   // 指名戦：クラス・腕ごとに、1回戦で必ず当てる [選手, 選手] の組
@@ -309,6 +309,7 @@ function addPlayer(S, p){
   keys.forEach(k => { S.br[k].ent[p.pid] = { losses: 0, byes: 0, out: false, wd: false }; });
 }
 
+const PACES = [5, 10, 30];   // お客さんの画面の更新の間隔（秒）。2.5の倍数にする
 function apply(S, ev){
   switch (ev.type){
     case "add": addPlayer(S, ev); break;
@@ -408,6 +409,8 @@ function apply(S, ev){
     case "unweigh": { const p = S.players[ev.pid]; if (!p || (S.started && !p.excluded)) return; p.weighed = false; break; }
     case "simulate": simulateAll(S, ev); break;
     case "autoassign": S.autoAssign = !!ev.on; break;
+    // お客さん（選手・観客）の画面の更新の間隔（秒）。試合の中身には関係しない
+    case "pace": if (PACES.includes(+ev.sec)) S.pace = +ev.sec; break;
     // 手伝いの台：空いている台が、ほかの台で試合中のクラスを手伝う（同じクラスを2つ以上の台で回す）
     case "help": {
       const k = ev.k, i = ev.table;
@@ -891,7 +894,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月29日 17:30（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月30日 14:00（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -947,8 +950,8 @@ async function flush(){
     const body = Object.assign({}, ev); delete body.id;
     try { await withTimeout(db.collection("events").doc(ev.id).set(body), 8000); sentIds.add(ev.id); }
     catch (e){
-      if (e && e.code === "invalid_argument"){ canWrite = false; outbox = []; saveOutbox(); toast("この端末からは入力できません（見るだけ）"); }
-      else if (e && e.code === "quota_exceeded"){ toast("保存できる量の上限に達しました"); }
+      if (e && e.code === "invalid_argument"){ canWrite = false; outbox = []; saveOutbox(); warn("この端末からは入力できません（見るだけ）"); }
+      else if (e && e.code === "quota_exceeded"){ warn("保存できる量の上限に達しました"); }
       else setTimeout(flush, 5000);
       break;
     }
@@ -987,7 +990,7 @@ async function flushGas(){
     if (r.bad && r.bad.length){
       const bad = new Set(r.bad); outbox = outbox.filter(e => !bad.has(e.id)); saveOutbox(); mergeEvs();
       if (ui.role === "staff"){ ui.pass = ""; try { localStorage.removeItem("awpr_pass"); } catch (e) {} }
-      toast("保存できませんでした。パスコードを確かめてください");
+      warn("保存できませんでした。パスコードを確かめてください");
     }
     flushing = false;
     await poll();
@@ -1034,6 +1037,9 @@ function stopPractice(){
   if (mode === "gas") poll();
 }
 
+// できなかったときのお知らせ。「閉じる」を押すまで消えない（入力していた中身はそのまま残る）
+let warnText = "";
+function warn(t){ note = ""; warnText = t; try { document.activeElement.blur(); } catch (e) {} render(); }
 function toast(t){ note = t; render(); clearTimeout(toastTimer); toastTimer = setTimeout(() => { note = ""; render(); }, 3500); }
 // 確認画面。buttons: [{label, cls, fn}]
 function choose(text, buttons, noCancel){ modalText = text; modalBtns = noCancel ? buttons : buttons.concat([{ label: "やめる", cls: "ghost", fn: null }]); render(); }
@@ -1266,7 +1272,7 @@ function resultRow(m, withFix){
 
 // ---------- 結果の修正 ----------
 function startFix(m){
-  if (!m || m.st !== "d" || !m.evId) return toast("この結果は修正できません");
+  if (!m || m.st !== "d" || !m.evId) return warn("この結果は修正できません");
   const l = m.w === m.a ? m.b : m.a;
   choose(`<b>${esc(keyLabel(m.k))}・${POOL[m.pool]}</b><br>いまは <b>${nm(m.w, m.k)}</b> さんの勝ちになっています。<br>正しい勝者を選んでください。`, [
     { label: nm(l, m.k) + " さんの勝ちに修正する", cls: "main", fn: () => confirmFix(m, l) },
@@ -1362,22 +1368,31 @@ function cancelEntry(pid){
   const pl = S.players[pid]; if (!pl) return;
   ask(`<b>${rubyName(pl, true)}</b> さんの登録を取り消しますか？<br><small>お金は受け取りません。出場者の一覧から消えます。</small>`, "取り消す", () => { push({ type: "remove", pid }); toast("登録を取り消しました"); });
 }
+// 「アプリが重いとき」：選手とお客さんの画面の更新の間隔（S.pace 秒）を選ぶ
+const PACE_TXT = { 5: ["ふつう", "約8秒"], 10: ["軽くする", "約13秒"], 30: ["もっと軽くする", "約33秒"] };
+function paceMenu(){
+  choose(`<b style="font-size:19px">アプリが重いとき</b><div class="pacetx">見ている人が多いとアプリが重くなることがあります。<br>重いときは「軽くする」を押してください。</div><div class="pacegb"><b>良いところ</b><span>大勢が見てもアプリが止まりにくくなる</span><b>悪いところ</b><span>選手とお客さんのスマホの反映が遅くなる</span></div>`,
+    PACES.map(n => ({ label: `<div class="pacel"><b>${PACE_TXT[n][0]}${S.pace === n ? "<i>← いまはこれ</i>" : ""}</b><span>画面に反映されるまで長くて${PACE_TXT[n][1]}</span></div>`, cls: S.pace === n ? "go" : "ghost", fn: () => S.pace === n ? paceMenu() : paceAsk(n) }))
+      .concat([{ label: "閉じる", cls: "ghost", fn: null }]), true);
+}
+function paceAsk(n){
+  const q = n === 5 ? "<b>ふつう</b>に戻しますか？" : n === 10 ? "アプリを<b>軽く</b>しますか？" : "アプリを<b>もっと軽く</b>しますか？";
+  choose(`${q}<br><small>画面に反映されるまで長くて${PACE_TXT[n][1]}</small>`, [{ label: "やめる", cls: "ghost", fn: paceMenu },
+    { label: n === 5 ? "ふつうに戻す" : PACE_TXT[n][0], cls: "main", fn: () => { push({ type: "pace", sec: n }); toast(n === 5 ? "ふつうに戻しました" : n === 10 ? "アプリを軽くしました" : "アプリをもっと軽くしました"); } }], true);
+}
+// 画面の下のボタン。上の段：よく使うもの、下の段（運営だけ）：困ったときに使うもの
 function footer(){
   if (mode === "loading" || !ui.role) return "";
-  let h = `<footer class="foot">`;
-  if (isDesk()) h += `<button class="btn sm2" data-a="pickmode" data-v="table">台を選び直す</button>`;
-  h += `<button class="btn sm2" data-a="role" data-v="">トップページに戻る</button>`;
-  if (ui.role === "staff") h += `<button class="btn sm2 help" data-a="help">困ったとき</button>`;
-  h += `<button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button>`;
-  h += bigBtn();
-  if (isAdmin() && testTools()) h += `<button class="btn sm2 danger" data-a="reset">全部リセット（テスト用）</button>`;
+  let h = `<footer class="foot"><div class="frow"><button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button>${bigBtn()}<button class="btn sm2" data-a="role" data-v="">トップページに戻る</button></div>`;
+  if (ui.role === "staff") h += `<div class="frow"><button class="btn sm2 help" data-a="help">困ったとき</button><button class="btn sm2 help ${S.pace > 5 ? "paceon" : ""}" data-a="pace">アプリが重いとき</button>${isDesk() ? `<button class="btn sm2" data-a="pickmode" data-v="table">台を選び直す</button>` : ""}</div>`;
+  if (isAdmin() && testTools()) h += `<div class="frow"><button class="btn sm2 danger" data-a="reset">全部リセット（テスト用）</button></div>`;
   return h + `<div class="ver">現在のバージョン：${APP_VER}</div></footer>`;
 }
 function bigBtn(){ return `<button class="btn sm2 bigbtn" data-a="big">${ui.big ? "文字をふつうに" : "文字を大きく"}</button>`; }
 function modal(){
   // お知らせ（toast）は別の場所に出して、画面全体を書き直さない（押している途中のボタンが消えないように）
   const tEl = document.getElementById("toastbox");
-  if (tEl){ const th = note ? `<div class="toast">${esc(note)}</div>` : ""; if (tEl.innerHTML !== th) tEl.innerHTML = th; }
+  if (tEl){ const th = warnText ? `<div class="ov warnov"><div class="md"><p class="mdt">${esc(warnText)}</p><div class="mb"><button class="btn main" data-a="warnclose">閉じる</button></div></div></div>` : note ? `<div class="toast">${esc(note)}</div>` : ""; if (tEl.innerHTML !== th) tEl.innerHTML = th; }
   let h = "";
   if (!modalBtns) return h;
   // ボタンが3つ以上（縦に並ぶ）ときは「やめる」をいちばん下に。2つのときは左に「やめる」
@@ -1963,20 +1978,20 @@ function act(a, d){
       const a = d.pid, pl = S.players[a]; if (!pl) return;
       const lab = p => S.players[p].full + (S.players[p].dojo ? "（" + S.players[p].dojo + "）" : "");
       const pickOpp = k => {
-        if (pairLocked(S, k)) return toast("このクラスはもう台が決まっているので、指名戦は変えられません");
+        if (pairLocked(S, k)) return warn("このクラスはもう台が決まっているので、指名戦は変えられません");
         const now = pairOf(a, k);
         // すでに指名戦が決まっている人：やめるだけ（相手を変えるときは、やめてから選び直す）
         if (now) return choose(`<b>${esc(lab(a))}</b> さんは<br><b>${esc(lab(now))}</b> さんと指名戦です<br><small>${esc(keyLabel(k))}<br>相手を変えるときは、いったん「指名戦をやめる」を押してから、選び直してください。</small>`,
           [{ label: "指名戦をやめる", cls: "main", fn: () => ask(`${esc(keyLabel(k))} の指名戦<br><b>${esc(lab(a))}</b> vs <b>${esc(lab(now))}</b><br>をやめますか？`, "指名戦をやめる", () => { push({ type: "unpair", k, a, b: now }); toast("指名戦をやめました"); }) }, { label: "閉じる", cls: "ghost", fn: null }], true);
         const ids = playerSort(pairInK(k)).filter(p => p !== a);
         const free = ids.filter(p => !pairOf(p, k)), taken = ids.filter(p => pairOf(p, k));
-        if (!free.length) return toast("選べる相手がいません（ほかの人は全員、指名戦が決まっています）");
+        if (!free.length) return warn("選べる相手がいません（ほかの人は全員、指名戦が決まっています）");
         return choose(`<b>${esc(lab(a))}</b> さんの指名戦の相手を選んでください<br><small>${esc(keyLabel(k))} の1回戦で必ず当たります${taken.length ? "<br>灰色の人は、ほかの人と指名戦が決まっているので選べません。変えるときは、その人の「指名戦」ボタンから先にやめてください。" : ""}</small>`,
           free.map(p => ({ label: lab(p), cls: "ghost", fn: () => ask(`${esc(keyLabel(k))} の1回戦で<br><b>${esc(lab(a))}</b><br>vs<br><b>${esc(lab(p))}</b><br>を必ず当てますか？<br><small>2回戦からは、いつもどおり自動で組み合わせます。</small>`, "指名戦にする", () => { push({ type: "pair", k, a, b: p }); toast("指名戦にしました"); }) }))
           .concat(taken.map(p => ({ label: lab(p) + "<br><small>指名戦：vs " + esc(S.players[pairOf(p, k)].full) + "</small>", cls: "ghost", dis: true, fn: null }))));
       };
       if (d.k) return pickOpp(d.k);
-      const ks = pairKeys(a); if (!ks.length) return toast("指名戦にできるクラスがありません");
+      const ks = pairKeys(a); if (!ks.length) return warn("指名戦にできるクラスがありません");
       if (ks.length === 1) return pickOpp(ks[0]);
       return choose(`<b>${esc(lab(a))}</b> さんの、どのクラスを指名戦にしますか？`, ks.map(k => ({ label: keyLabel(k) + (pairOf(a, k) ? "（指名戦：vs " + S.players[pairOf(a, k)].full + "）" : ""), cls: "ghost", fn: () => pickOpp(k) })));
     }
@@ -1985,11 +2000,12 @@ function act(a, d){
       const on = d.v === "1"; if (!!S.semi === on) return;
       const done = () => { push({ type: "semi", on }); toast(on ? "セミファイナルを分けます（全クラスのセミファイナル → 全クラスの決勝）" : "セミファイナルは分けません（今までどおり）"); };
       if (!S.started) return done();
-      if (!on && !semiCanOff(S)) return toast("セミファイナルがもう始まっているので、変えられません");
-      if (on && !semiCanOn(S)) return toast("もう敗者復活戦の決勝まで進んだクラスがあるので、「分ける」にはできません");
+      if (!on && !semiCanOff(S)) return warn("セミファイナルがもう始まっているので、変えられません");
+      if (on && !semiCanOn(S)) return warn("もう敗者復活戦の決勝まで進んだクラスがあるので、「分ける」にはできません");
       return ask(on ? "試合の途中ですが、セミファイナルを<b>分ける</b>にしますか？<br><small>このあと予選が終わるクラスから、敗者復活戦の決勝をセミファイナルとして最後にまとめて行います。</small>"
         : "試合の途中ですが、セミファイナルを<b>分けない</b>にしますか？<br><small>「セミファイナル待ち」のクラスは、敗者復活戦の決勝を予選の試合として台で続けます。決勝は最後にまとめて行います（今までどおり）。</small>", on ? "分けるにする" : "分けないにする", done);
     }
+    case "pace": return paceMenu();
     case "ntab": {
       const n = +d.v; if (S.ntab === n) return;
       const done = () => { push({ type: "tables", n }); toast("使う台を" + n + "台にしました（" + TNAME.slice(0, n).join("・") + "）"); };
@@ -2028,11 +2044,11 @@ function act(a, d){
     }
     case "refresh": {
       const hm = () => { const d = new Date(); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
-      if (!online) return toast("ネットにつながっていません。つながったら自動で最新になります");
+      if (!online) return warn("ネットにつながっていません。つながったら自動で最新になります");
       if (mode === "gas"){
         const before = ui.lastSync || 0;
         toast("更新しています…");
-        poll().then(() => { flush(); toast(ui.lastSync > before ? hm() + " 最新の状態です" : "更新できませんでした。電波のよいところでもう一度押してください"); });
+        poll().then(() => { flush(); ui.lastSync > before ? toast(hm() + " 最新の状態です") : warn("更新できませんでした。電波のよいところでもう一度押してください"); });
         return;
       }
       ui.lastHtml = ""; render(); return toast(hm() + " 最新の状態です");
@@ -2040,12 +2056,12 @@ function act(a, d){
     case "shownotdone": ui.entSt = "notdone"; ui.entBr = "all"; ui.q = ""; ui.f.f_search = ""; ui.recMode = null; ui.skipCapture = true; render(); goResults(); return;
     case "passok": {
       const el = document.getElementById("f_pass"); const v = el ? el.value.trim() : "";
-      if (!v) return toast("パスコードを入れてください");
+      if (!v) return warn("パスコードを入れてください");
       gasCall("checkPass", v).then(ok => {
-        if (!ok) return toast("パスコードが違います");
+        if (!ok) return warn("パスコードが違います");
         ui.pass = v; try { localStorage.setItem("awpr_pass", v); } catch (e) {}
         toast("運営として入りました"); render(); flush();
-      }).catch(() => toast("通信できませんでした。もう一度押してください"));
+      }).catch(() => warn("通信できませんでした。もう一度押してください"));
       return;
     }
     case "solomove": {
@@ -2055,7 +2071,7 @@ function act(a, d){
       const go = () => { push({ type: "edit", pid: d.pid, entries: en }); toast(nm(d.pid) + " さんを" + keyLabel(d.v) + "に移しました。トーナメントを組み直しました"); };
       if (to === "S-75" && !pl.weighed) return choose(`<b>${nm(d.pid)}</b> さんを「${esc(keyLabel(d.v))}」に移します。<br><br><b>検量で 75kg 以下を確認しましたか？</b>`, [
         { label: "はい（75kg以下でした）", cls: "go", fn: () => { push({ type: "weigh", pid: d.pid }); go(); } },
-        { label: "いいえ（まだ・オーバー）", cls: "ghost", fn: () => toast("検量で確認してから、もう一度押してください") }]);
+        { label: "いいえ（まだ・オーバー）", cls: "ghost", fn: () => warn("検量で確認してから、もう一度押してください") }]);
       return ask(`<b>${nm(d.pid)}</b> さんを「${esc(keyLabel(d.k))}」から<br>「<b>${esc(keyLabel(d.v))}</b>」に移しますか？<br><small>本人の了解をもらってから押してください。エントリー費は変わりません。</small>`, "移す", go);
     }
     case "solodrop": {
@@ -2093,7 +2109,7 @@ function act(a, d){
     case "hqpick": ui.fixedTable = +d.v; ui.hqPick = true; ui.desk = null; ui.step = "class"; window.scrollTo(0, 0); break;
     case "helppick": {
       const i = +d.v, ks = helpKeys(S, i);
-      if (!ks.length) return toast("手伝えるクラスがありません");
+      if (!ks.length) return warn("手伝えるクラスがありません");
       const where = k => { const j = S.tableKey.findIndex((x, n) => n !== i && x === k && !S.help[n]); return j >= 0 ? TNAME[j] : TNAME[S.claim.indexOf(k)]; };
       return choose(`<b>${TNAME[i]}</b>で、どの台を手伝いますか？<br><small>手伝う台と同じクラスを、${TNAME[i]}でも進めます。次の試合は、空いた台から順に入ります。<br>そのクラスの予選が終わると、手伝いも自動で終わります。</small>`,
         ks.map(k => ({ label: where(k) + "（" + esc(keyLabel(k)) + "）", cls: "ghost", fn: () => { push({ type: "help", table: i, k }); toast(TNAME[i] + "で" + where(k) + "を手伝います"); } })));
@@ -2107,14 +2123,15 @@ function act(a, d){
       ui.step = "table"; window.scrollTo(0, 0); break;
     }
     case "picktbl": return confirmClaim(ui.pendKey, +d.v);
+    case "warnclose": warnText = ""; return render();
     case "mbtn": { const b = modalBtns && modalBtns[+d.i]; modalBtns = null; render(); if (b && b.fn) b.fn(); return; }
     case "reg": {
       const g = id => { const el = document.getElementById(id); return (el ? el.value : "").trim(); };
       const p = { last: g("f_last"), first: g("f_first"), kLast: g("f_klast"), kFirst: g("f_kfirst"), dojo: g("f_dojo") };
       // 名字か名前のどちらか1つあれば登録できる（ほかの欄は空でもOK）
-      if (!p.last && !p.first) return toast("名字か名前のどちらかを入れてください");
+      if (!p.last && !p.first) return warn("名字か名前のどちらかを入れてください");
       if (!p.last){ p.last = p.first; p.first = ""; p.kLast = p.kLast || p.kFirst; p.kFirst = ""; }
-      if (!(ui.eR || []).length && !(ui.eL || []).length) return toast("左腕か右腕のクラスを選んでください");
+      if (!(ui.eR || []).length && !(ui.eL || []).length) return warn("左腕か右腕のクラスを選んでください");
       const entries = { L: (ui.eL || []).slice(), R: (ui.eR || []).slice() };
       const lat = v => /^[\x00-\x7F]+$/.test(v);
       const label = p.first ? (lat(p.last) && lat(p.first) ? p.first + " " + p.last : p.last + " " + p.first) : p.last;
@@ -2155,9 +2172,9 @@ function act(a, d){
       const pl = S.players[ui.editPid]; if (!pl) return;
       const g = id => { const el = document.getElementById(id); return (el ? el.value : "").trim(); };
       let last = g("f_last"), first = g("f_first"), kLast = g("f_klast"), kFirst = g("f_kfirst"); const dojo = g("f_dojo");
-      if (!last && !first) return toast("名字か名前のどちらかを入れてください");
+      if (!last && !first) return warn("名字か名前のどちらかを入れてください");
       if (!last){ last = first; first = ""; kLast = kLast || kFirst; kFirst = ""; }
-      if (!(ui.eR || []).length && !(ui.eL || []).length) return toast("左腕か右腕のクラスを選んでください");
+      if (!(ui.eR || []).length && !(ui.eL || []).length) return warn("左腕か右腕のクラスを選んでください");
       const entries = { L: (ui.eL || []).slice(), R: (ui.eR || []).slice() };
       const changed = ["L","R"].some(x => (pl.en[x] || []).join() !== entries[x].join());
       const cls = "<br>" + ["L","R"].map(x => armLabel(x) + "：" + (entries[x].length ? entries[x].map(clsLabel).join("・") : "出ない")).join("／");
@@ -2222,7 +2239,7 @@ function act(a, d){
     }
     case "start": {
       const all = Object.values(S.players), ok = all.filter(entryOK).length;
-      if (ok < all.length) return toast("受付が終わっていない人がいます。先に受付を済ませるか、削除してください");
+      if (ok < all.length) return warn("受付が終わっていない人がいます。先に受付を済ませるか、削除してください");
       const solo = DEFAULT_ORDER.filter(k => all.filter(p => entryOK(p) && p.keys.includes(k)).length === 1);
       // 押したあとに、使う台の数 → セミファイナル → 最後の確認、の順に必ず聞く（見落とさないように）
       const step1 = () => choose(`<b>使う台は何台にしますか？</b>`,
@@ -2246,7 +2263,7 @@ function act(a, d){
       const used = KEYS.filter(k => Object.keys(S.br[k].ent).length);
       const rd = used.filter(k => prelimDone(S.br[k])).length;
       const what = S.semi ? "セミファイナル" : "決勝";
-      if (rd < used.length) return toast(`まだ予選中のクラスがあります。全クラスの予選が終わってから${what}を始めます`);
+      if (rd < used.length) return warn(`まだ予選中のクラスがあります。全クラスの予選が終わってから${what}を始めます`);
       const msg = S.semi ? "全クラスの予選が終わりました。セミファイナルを始めますか？<br><small>全クラスのセミファイナルが終わると、決勝が出ます。</small>" : "全クラスの予選が終わりました。決勝を始めますか？";
       return ask(msg, what + "を始める", () => push({ type: "finals" }));
     }
@@ -2263,11 +2280,11 @@ function act(a, d){
         <input id="f_reset" class="fi" type="text" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="パスコード" style="margin-top:8px">`, [
         { label: "全部リセット", cls: "main", fn: () => {
           const v = (ui.f.f_reset || "").trim(); ui.f.f_reset = "";
-          if (!v) return toast("パスコードが入っていないので、リセットはしていません");
+          if (!v) return warn("パスコードが入っていないので、リセットはしていません");
           gasCall("checkPass", v).then(ok => {
-            if (!ok) return toast("パスコードが違うので、リセットはしていません");
+            if (!ok) return warn("パスコードが違うので、リセットはしていません");
             push({ type: "reset" }); toast("全部リセットしました");
-          }).catch(() => toast("通信できなかったので、リセットはしていません。もう一度押してください"));
+          }).catch(() => warn("通信できなかったので、リセットはしていません。もう一度押してください"));
         } },
       ]);
       setTimeout(() => { const el = document.getElementById("f_reset"); if (el) el.focus(); }, 50);
@@ -2277,6 +2294,7 @@ function act(a, d){
   render();
 }
 
+document.getElementById("toastbox").addEventListener("click", e => { const el = e.target.closest("[data-a]"); if (el) act(el.dataset.a, el.dataset); });
 document.getElementById("app").addEventListener("click", e => {
   const el = e.target.closest("[data-a]"); if (!el || el.disabled) return;
   act(el.dataset.a, el.dataset);
@@ -2327,9 +2345,9 @@ function startLocal(){ mode = "local"; loadLocal(); recompute(); dataReady = tru
     // 練習モードはなくした：前に練習中のままだったスマホも、本番の画面に戻す
     try { localStorage.removeItem("awpr_practice_on"); } catch (e) {}
     openFromQR();
-    // 運営は3秒ごと、見る人は5秒ごとに新しい記録を見に行く（画面を閉じているときは休む）
+    // 運営は2.5秒ごと、見る人は S.pace 秒ごと（最初は5秒）に新しい記録を見に行く（画面を閉じているときは休む）
     let tick = 0;
-    setInterval(() => { tick++; if (document.visibilityState === "hidden") return; if (ui.role === "staff" || tick % 2 === 0) poll(); }, 2500);
+    setInterval(() => { tick++; if (document.visibilityState === "hidden") return; if (ui.role === "staff" || tick % Math.round(S.pace / 2.5) === 0) poll(); }, 2500);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") poll(); });
     return;
   }
