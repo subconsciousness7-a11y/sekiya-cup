@@ -520,7 +520,7 @@ function apply(S, ev){
         e.wd = true; e.wdEv = ev.id;
         const m = S.m.find(x => x.k === k && (x.st === "q" || x.st === "p") && (x.a === ev.pid || x.b === ev.pid));
         const wr = wdRank(S, b, ev.pid);
-        if (wr && wr.r === 2 && !b.ready && !m){ e.stay = true; return; }   // 本戦を勝ち上がって決勝を待っている人：2位のまま残す（決勝は相手の不戦勝）
+        if (wr && wr.r === 2 && !b.ready && !m && e.losses === 0 && !Object.keys(b.ent).some(x => b.ent[x].stay)){ e.stay = true; return; }   // 本戦を勝ち上がって決勝を待っている人：2位のまま残す（決勝は相手の不戦勝）
         if (m) finish(S, m, m.a === ev.pid ? m.b : m.a, ev.t, true);
         if (!e.out){ e.losses = 2; e.out = true; }
         if (wr) e.wr = { r: wr.r, tie: wr.tie, n: (b.wn = (b.wn || 0) + 1) };
@@ -554,13 +554,13 @@ function wdRank(S, b, p){
   const live = () => X.m.filter(m => m.k === b.k && (m.st === "q" || m.st === "p"));
   for (let g = 0; g < 400 && !c.ent[p].out; g++){
     const ms = live();
-    if (ms.some(m => m.pool[0] === "F")) return { r: 2, tie: false };
-    if (ms.some(m => m.pool === "SF")) return { r: ms.some(m => m.pool === "SF" && (m.a === p || m.b === p)) ? 3 : 2, tie: false };
+    if (ms.some(m => m.pool[0] === "F")) return { r: wdShift(b, p, 2), tie: false };
+    if (ms.some(m => m.pool === "SF")) return { r: wdShift(b, p, ms.some(m => m.pool === "SF" && (m.a === p || m.b === p)) ? 3 : 2), tie: false };
     if (!ms.length){
       pair(X, c, 0);
-      if (c.ready) return { r: 2, tie: false };
-      if (c.semiReady) return { r: c.ent[p].losses ? 3 : 2, tie: false };
-      if (c.champ) return c.champ === p ? null : { r: 2, tie: false };
+      if (c.ready) return { r: wdShift(b, p, 2), tie: false };
+      if (c.semiReady) return { r: wdShift(b, p, c.ent[p].losses ? 3 : 2), tie: false };
+      if (c.champ) return c.champ === p ? null : { r: wdShift(b, p, 2), tie: false };
       if (!live().length) return null;
       continue;
     }
@@ -568,8 +568,15 @@ function wdRank(S, b, p){
     pairSoon(X, c);
   }
   const ids = Object.keys(c.ent).filter(x => x !== p && !c.ent[x].wr), rd = c.elimRd[p];
-  const r = 1 + ids.filter(x => !c.ent[x].out || c.elimRd[x] > rd).length;
-  return { r, tie: r > 3 && ids.some(x => c.ent[x].out && c.elimRd[x] === rd) };
+  const up = x => !c.ent[x].out || x === c.champ || x === c.second || c.ent[x].stay || (c.elimRd[x] != null && c.elimRd[x] > rd);
+  let r = 1 + ids.filter(up).length;
+  const tie = r > 3 && ids.some(x => !up(x) && c.elimRd[x] === rd);
+  return { r: wdShift(b, p, r), tie };
+}
+// 前に棄権した人が取っている順位の場所をよけて、下にずらす
+function wdShift(b, p, r){
+  Object.keys(b.ent).filter(x => x !== p && b.ent[x].wr).map(x => b.ent[x].wr.r).sort((x, y) => x - y).forEach(v => { if (v <= r) r++; });
+  return r;
 }
 function pairSoon(X, c){ if (!c.champ && !c.ready && !c.semiReady) pair(X, c, 0); }
 // 負けて終わった人（2位をのぞく）を、上の順位から組にして並べる。棄権した人は、棄権したときに調べた順位の場所に入れる
@@ -579,7 +586,7 @@ function outGroups(b){
   const gs = [];
   o.filter(x => !b.ent[x].wr).sort((x, y) => rd(y) - rd(x)).forEach(x => { const g = gs[gs.length - 1]; if (g && rd(g[0]) === rd(x)) g.push(x); else gs.push([x]); });
   const base = 1 + Object.keys(b.ent).filter(x => !b.ent[x].out).length + (b.champ ? (b.ent[b.champ].out ? 1 : 0) : 0) + (b.second ? 1 : 0);
-  o.filter(x => b.ent[x].wr).sort((x, y) => b.ent[x].wr.n - b.ent[y].wr.n).forEach(x => {
+  o.filter(x => b.ent[x].wr).sort((x, y) => b.ent[x].wr.r - b.ent[y].wr.r || b.ent[x].wr.n - b.ent[y].wr.n).forEach(x => {
     const w = b.ent[x].wr; let at = base, i = 0;
     while (i < gs.length && at < w.r){ at += gs[i].length; i++; }
     const before = i ? at - gs[i - 1].length : 0;   // 1つ上の組の順位
@@ -992,7 +999,7 @@ function myTurn(S, k, p){
   const b = S.br[k]; if (!b || !b.ent[p]) return null;
   const e = b.ent[p];
   if (b.champ === p) return { st: "champ" };
-  if (e.out) return { st: "out" };
+  if (e.out || e.stay) return { st: "out" };
   if (b.semiReady && e.losses === 1) return { st: "semi" };
   if (prelimDone(b)) return { st: "final" };
   const mine = S.m.find(m => m.k === k && (m.st === "p" || m.st === "q") && (m.pool === "W" || m.pool === "L") && (m.a === p || m.b === p));
@@ -1008,7 +1015,8 @@ function myTurn(S, k, p){
 function rankOf(S, b, p){
   if (b.champ === p) return { r: 1, tie: false };
   if (b.second === p) return { r: 2, tie: false };
-  const e = b.ent[p]; if (!e || !e.out) return null;
+  const e = b.ent[p]; if (e && e.stay && !e.out) return { r: 2, tie: false };
+  if (!e || !e.out) return null;
   if (!b.champ && e.wr) return { r: e.wr.r, tie: e.wr.tie };
   const { base, gs } = outGroups(b);
   let r = base, tie = false;
@@ -1022,7 +1030,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "1月3日 00:10（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "1月3日 01:00（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
