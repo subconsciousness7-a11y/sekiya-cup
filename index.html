@@ -520,8 +520,12 @@ function apply(S, ev){
         if (!e || e.out || b.champ) return;
         e.wd = true; e.wdEv = ev.id;
         const m = S.m.find(x => x.k === k && (x.st === "q" || x.st === "p") && (x.a === ev.pid || x.b === ev.pid));
+        const wr = wdRank(S, b, ev.pid);
+        if (wr && wr.r === 2 && !b.ready && !m){ e.stay = true; return; }   // 本戦を勝ち上がって決勝を待っている人：2位のまま残す（決勝は相手の不戦勝）
         if (m) finish(S, m, m.a === ev.pid ? m.b : m.a, ev.t, true);
-        if (!e.out){ e.losses = 2; e.out = true; if (b.elimRd[ev.pid] == null) b.elimRd[ev.pid] = e.losses && b.rounds.L.length ? b.rounds.L.length - 1 : -1; }
+        if (!e.out){ e.losses = 2; e.out = true; }
+        if (wr) e.wr = { r: wr.r, tie: wr.tie, n: (b.wn = (b.wn || 0) + 1) };
+        if (b.elimRd[ev.pid] == null) b.elimRd[ev.pid] = -1;
         if (!b.elim.includes(ev.pid) && b.champ !== ev.pid && b.second !== ev.pid) b.elim.push(ev.pid);
         if (b.ready && !b.hasF){ b.ready = false; b.third = null; }
         if (b.semiReady && !b.hasSF) b.semiReady = false;
@@ -542,6 +546,51 @@ function findMatch(S, ev){
 function dropPairs(S, pid, ks){ ks.forEach(k => { if (S.pairs[k]) S.pairs[k] = S.pairs[k].filter(x => !x.includes(pid)); }); }
 // 指名戦を変えられないとき：そのクラスに台を割り当てた、または試合が始まった
 function pairLocked(S, k){ return begun(S, k) || (S.claim || []).includes(k) || (S.tableKey || []).includes(k); }
+// 棄権した人の順位：その人が残りの試合を全部負けたとして、このクラスだけを写しの上で先に進めて、何位になるかを調べる
+// まだ1試合も組まれていないクラスでは null（最下位のまま）
+function wdRank(S, b, p){
+  if (!b.rounds.W.length || Object.keys(b.ent).every(x => x === p || b.ent[x].out)) return null;
+  const c = JSON.parse(JSON.stringify(b));
+  const X = Object.assign({}, S, { m: S.m.map(m => m.k === b.k ? Object.assign({}, m) : m), tables: S.tables.slice(), idle: S.idle.slice(), lastEnd: Object.assign({}, S.lastEnd), finalOrder: [], br: Object.assign({}, S.br, { [b.k]: c }) });
+  const live = () => X.m.filter(m => m.k === b.k && (m.st === "q" || m.st === "p"));
+  for (let g = 0; g < 400 && !c.ent[p].out; g++){
+    const ms = live();
+    if (ms.some(m => m.pool[0] === "F")) return { r: 2, tie: false };
+    if (ms.some(m => m.pool === "SF")) return { r: ms.some(m => m.pool === "SF" && (m.a === p || m.b === p)) ? 3 : 2, tie: false };
+    if (!ms.length){
+      pair(X, c, 0);
+      if (c.ready) return { r: 2, tie: false };
+      if (c.semiReady) return { r: c.ent[p].losses ? 3 : 2, tie: false };
+      if (c.champ) return c.champ === p ? null : { r: 2, tie: false };
+      if (!live().length) return null;
+      continue;
+    }
+    ms.forEach(m => finish(X, m, m.a === p ? m.b : m.b === p ? m.a : m.a, 0, false));
+    pairSoon(X, c);
+  }
+  const ids = Object.keys(c.ent).filter(x => x !== p && !c.ent[x].wr), rd = c.elimRd[p];
+  const r = 1 + ids.filter(x => !c.ent[x].out || c.elimRd[x] > rd).length;
+  return { r, tie: r > 3 && ids.some(x => c.ent[x].out && c.elimRd[x] === rd) };
+}
+function pairSoon(X, c){ if (!c.champ && !c.ready && !c.semiReady) pair(X, c, 0); }
+// 負けて終わった人（2位をのぞく）を、上の順位から組にして並べる。棄権した人は、棄権したときに調べた順位の場所に入れる
+function outGroups(b){
+  const o = Object.keys(b.ent).filter(x => b.ent[x].out && x !== b.second && x !== b.champ);
+  const rd = x => (b.elimRd[x] == null ? -1 : b.elimRd[x]);
+  const gs = [];
+  o.filter(x => !b.ent[x].wr).sort((x, y) => rd(y) - rd(x)).forEach(x => { const g = gs[gs.length - 1]; if (g && rd(g[0]) === rd(x)) g.push(x); else gs.push([x]); });
+  const base = 1 + Object.keys(b.ent).filter(x => !b.ent[x].out).length + (b.champ ? (b.ent[b.champ].out ? 1 : 0) : 0) + (b.second ? 1 : 0);
+  o.filter(x => b.ent[x].wr).sort((x, y) => b.ent[x].wr.n - b.ent[y].wr.n).forEach(x => {
+    const w = b.ent[x].wr; let at = base, i = 0;
+    while (i < gs.length && at < w.r){ at += gs[i].length; i++; }
+    const before = i ? at - gs[i - 1].length : 0;   // 1つ上の組の順位
+    if (i < gs.length && at === w.r && w.tie) gs[i].push(x);
+    else if (at !== w.r && w.tie && before > 3 && w.r - before <= (i < gs.length ? at - w.r : 1e6)) gs[i - 1].push(x);   // ちょうどの場所がないときは、近い方の組と同率
+    else gs.splice(i, 0, [x]);
+  });
+  return { base, gs };
+}
+function thirdOf(b){ const g = outGroups(b).gs[0]; return g ? g[0] : null; }
 function finish(S, m, w, t, wd){
   m.st = "d"; m.w = w; m.wd = !!wd; m.te = t;
   if (m.table != null){ S.tables[m.table] = null; S.idle[m.table] = t; }
@@ -630,14 +679,16 @@ function pair(S, b, t){
     if (alive.length === 1){
       b.champ = alive[0];
       b.second = b.elim[b.elim.length - 1] || null;
-      b.third = b.elim[b.elim.length - 2] || null;
+      b.third = thirdOf(b);
       return;
     }
     if (alive.length === 2 && W.length <= 1){
-      b.ready = true; b.third = b.elim[b.elim.length - 1] || null; return;
+      const st = alive.find(p => b.ent[p].stay);
+      if (st){ b.champ = alive.find(p => p !== st); b.second = st; b.ent[st].out = true; b.third = thirdOf(b); return; }   // 決勝を待っていた人が棄権：相手の不戦勝
+      b.ready = true; b.third = thirdOf(b); return;
     }
     // セミファイナルを分けるとき：負けなし1人と1敗2人が残ったら、予選はここまで（1敗2人の試合がセミファイナル）
-    if (S.semi && alive.length === 3 && W.length === 1 && L.length === 2 && !b.hasSF){ b.semiReady = true; return; }
+    if (S.semi && alive.length === 3 && W.length === 1 && L.length === 2 && !b.hasSF && !ids.some(x => b.ent[x].wr && b.ent[x].wr.r === 3)){ b.semiReady = true; return; }
     if (!alive.length) return;
   }
   if (!aW && W.length >= 2) makeRound(S, b, W, "W", t);
@@ -959,12 +1010,10 @@ function rankOf(S, b, p){
   if (b.champ === p) return { r: 1, tie: false };
   if (b.second === p) return { r: 2, tie: false };
   const e = b.ent[p]; if (!e || !e.out) return null;
-  const ids = Object.keys(b.ent);
-  const alive = ids.filter(x => !b.ent[x].out).length;
-  const others = ids.filter(x => b.ent[x].out && x !== b.second);
-  const rd = x => (b.elimRd[x] == null ? -1 : b.elimRd[x]);
-  const r = 1 + alive + (b.second ? 1 : 0) + others.filter(x => rd(x) > rd(p)).length;
-  const tie = others.filter(x => x !== p && rd(x) === rd(p)).length > 0;
+  if (!b.champ && e.wr) return { r: e.wr.r, tie: e.wr.tie };
+  const { base, gs } = outGroups(b);
+  let r = base, tie = false;
+  for (const g of gs){ if (g.includes(p)){ tie = g.length > 1; break; } r += g.length; }
   return { r, tie };
 }
 function record(S, k, p){
@@ -974,7 +1023,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月30日 23:32";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "1月3日 00:10";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -1830,7 +1879,7 @@ function viewClassBody(){
   }
   h += standings(b);
   if (isAdmin() && !b.champ){
-    const alive = ids.filter(p => !b.ent[p].out);
+    const alive = ids.filter(p => !b.ent[p].out && !b.ent[p].stay);
     h += `<div class="card"><div class="lbl">棄権の処理（残っている人）</div><div class="pcs">${alive.map(p => `<span class="pc ${b.ent[p].losses ? "l" : "w"}">${nm(p, b.k)}<button data-a="wd" data-pid="${p}" data-k="${b.k}">棄権</button></span>`).join("")}</div></div>`;
   }
   const gone = isAdmin() ? ids.filter(p => b.ent[p].wd && b.ent[p].wdEv) : [];
@@ -1937,6 +1986,7 @@ function whoPanel(b){
   const nx = ms.find(m => m.st === "p") || ms.find(m => m.st === "q");
   let next;
   if (b.champ === p) next = "優勝（1位）です。おめでとうございます！";
+  else if (e.stay && !e.out) next = "棄権しました。2位です。おつかれさまでした。";
   else if (e.out){ const r = rankOf(S, b, p); next = r ? `${r.tie ? "同率" : ""}${r.r}位で終わりました。おつかれさまでした。` : "終わりました"; }
   else if (nx && nx.st === "p") next = `<b>いま ${TNAME[nx.table]} で試合中</b>：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}・${cornerRed(S, nx) === p ? "赤コーナー" : "青コーナー"}）`;
   else if (nx) next = `次の試合：vs ${nm(nx.a === p ? nx.b : nx.a, k)}（${label(nx)}・${cornerRed(S, nx) === p ? "赤コーナー" : "青コーナー"}）<br><span class="sm">順番を待っています。台が空いたら呼ばれます。</span>`;
@@ -1944,7 +1994,7 @@ function whoPanel(b){
   else if (b.semiReady) next = "予選は終わりました。決勝を待っています（セミファイナルのあとに行います）。";
   else if (b.ready && !b.hasF) next = "予選は終わりました。決勝を待っています（決勝は最後にまとめて行います）。";
   else next = `次の相手は、ほかの試合が終わったら決まります（${e.losses ? "敗者復活戦" : "本戦"}）。`;
-  const now = b.champ === p || e.out ? "" : `<span class="whostate ${e.losses ? "l" : "w"}">${e.losses ? "いまは敗者復活戦（1敗）" : "いまは本戦（負けなし）"}</span>`;
+  const now = b.champ === p || e.out || e.stay ? "" : `<span class="whostate ${e.losses ? "l" : "w"}">${e.losses ? "いまは敗者復活戦（1敗）" : "いまは本戦（負けなし）"}</span>`;
   return `<div class="card whocard" id="whocard"><div class="bh"><b class="big2">${rubyName(S.players[p], true)} さんの試合</b><button class="x2" data-a="who" data-p="">閉じる</button></div>
     ${now}<div class="whonext">${next}</div>
     <div class="lbl">これまでの試合</div>${items.length ? items.map(x => x.h).join("") : `<div class="sub">まだ試合はありません。</div>`}</div>`;
