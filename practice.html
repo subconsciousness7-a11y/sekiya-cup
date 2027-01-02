@@ -210,19 +210,66 @@ function freshState(){
   S.order = DEFAULT_ORDER.slice(); S.tableKey = Array(TABLES).fill(null); S.claim = Array(TABLES).fill(null); S.help = Array(TABLES).fill(null); S.autoAssign = false; S.pace = 5; S.idle = Array(TABLES).fill(0); S.soloAck = {};
   S.ntab = 3;   // 使う台の数
   S.semi = false;   // セミファイナルを分けるか（試合開始の前に本部が決める）
+  S.chosen = {};   // 台で一度でも選ばれたクラス（もう始まったとみなす）
   S.pairs = {};   // 指名戦：クラス・腕ごとに、1回戦で必ず当てる [選手, 選手] の組
   return S;
 }
 
 function replay(evs){
-  let start = 0;
-  for (let i = evs.length - 1; i >= 0; i--) if (evs[i].type === "reset"){ start = i + 1; break; }
-  const S = freshState();
+  // 記録は「届いた順」のまま読む（おくれて届いた記録が、前の組み合わせに割りこまないように）
+  // 全部リセットがあるときは、そのリセットより前の時刻の記録は、あとから届いても使わない
+  const rt = evs.reduce((x, e) => e.type === "reset" && +e.t > x ? +e.t : x, -Infinity);
+  if (rt !== -Infinity) evs = evs.filter(e => e.type !== "reset" && +e.t > rt);
   // 結果の修正：あとから「正しい勝者」を指定されたら、元の結果をその勝者に置きかえて計算し直す
-  S.fix = {};
-  for (let i = start; i < evs.length; i++) if (evs[i].type === "fix" && evs[i].target) S.fix[evs[i].target] = evs[i].w;
-  S.applied = 0; S.skipped = 0;
-  for (let i = start; i < evs.length; i++){
+  const fix = {};
+  for (let i = 0; i < evs.length; i++) if (evs[i].type === "fix" && evs[i].target) fix[evs[i].target] = evs[i].w;
+  // 棄権の取り消し：取り消した棄権は、最初からなかったことにして計算し直す
+  // 同じ人の同じクラスの棄権が2つ入っていたら（2台で同時に押したとき）、それまでの分を全部取り消す
+  const unwd = new Set();
+  evs.forEach((e, i) => { if (e.type !== "unwd" || !e.target) return; unwd.add(e.target);
+    const w = evs.find(x => x.id === e.target); if (w) for (let j = 0; j < i; j++) if (evs[j].type === "withdraw" && evs[j].pid === w.pid && evs[j].k === w.k) unwd.add(evs[j].id); });
+  return replayIn(placeBeforeWd(evs, fix, unwd), fix, unwd);
+}
+// 棄権を知らないまま入れた結果は、棄権の前に入れたものとして読む（つながっていなかった台で入れた結果が、棄権で組み合わせが変わって消えないように）
+// 結果の記録の sw：その試合を画面で押したときに、そのスマホが知っていた、同じクラスの棄権の id
+// 届いた順に1つずつ見て、そのままでは使えない結果だけを動かす。すでに使われている結果が1つでも使えなくなるときは、動かさない
+// （ほかのスマホが、棄権のあとの組み合わせで進めていたとき）
+const wdMemo = new Map();
+function placeBeforeWd(list, fix, unwd){
+  if (!list.some(e => e.type === "withdraw" && !unwd.has(e.id))) return list;
+  const isW = e => e.type === "withdraw" && !unwd.has(e.id), blind = (e, w) => e.type === "result" && e.k === w.k && Array.isArray(e.sw) && !e.sw.includes(w.id);
+  const copy = S => typeof structuredClone === "function" ? structuredClone(S) : Object.assign(JSON.parse(JSON.stringify(S)), { unwd });
+  const add = (S, l) => { l.forEach(e => { try { apply(S, e); post(S, e); } catch (x) {} }); return S; };
+  const doneKeys = S => new Set(S.m.filter(m => m.st === "d" && !m.wd).map(m => [m.k, m.pool, m.rd, pk(m.a, m.b), m.w].join()));
+  let base = null, baseAt = -1;   // 棄権のすぐ前までの状態（同じ計算を何度もしないように、とっておく）
+  for (let i = 0; i < list.length; i++){
+    const ev = list[i]; if (ev.type !== "result" || !Array.isArray(ev.sw)) continue;
+    let at = -1; for (let j = 0; j < i; j++) if (isW(list[j]) && blind(ev, list[j])){ at = j; break; }
+    if (at < 0) continue;
+    const w = list[at], seg = list.slice(at, i + 1), early = seg.filter(e => blind(e, w)), late = seg.filter(e => isW(e) && blind(ev, e));
+    const ways = [early.concat(seg.filter(e => !early.includes(e))),   // 結果を、棄権の前へ
+      seg.filter(e => !late.includes(e)).concat(late)];                // だめなら、棄権を結果のあとへ
+    // 同じクラスの修正と取り消しが変わらないうちは、前に調べた答えを使う（画面が重くならないように）
+    const key = list.slice(0, i + 1).map(e => e.id + (e.k === ev.k && fix[e.id] != null ? "=" + fix[e.id] : unwd.has(e.id) ? "-" : "")).join();
+    let how = wdMemo.get(key);
+    if (how == null){
+      if (baseAt !== at){ base = replayIn(list.slice(0, at), fix, unwd); baseAt = at; }
+      const now = doneKeys(add(copy(base), seg));
+      how = now.has([ev.k, ev.pool, ev.rd, pk(ev.a, ev.b), fix[ev.id] != null ? fix[ev.id] : ev.w].join()) ? -1
+        : ways.findIndex(l => { const d = doneKeys(add(copy(base), l)); return d.size > now.size && [...now].every(x => d.has(x)); });
+      if (wdMemo.size > 200) wdMemo.clear();
+      wdMemo.set(key, how);
+    }
+    if (how < 0) continue;
+    if (how === 0 && baseAt === at){ add(base, early); baseAt = at + early.length; } else if (baseAt > at) baseAt = -1;
+    list = list.slice(0, at).concat(ways[how], list.slice(i + 1));
+  }
+  return list;
+}
+function replayIn(evs, fix, unwd){
+  const S = freshState();
+  S.fix = fix; S.unwd = unwd; S.applied = 0; S.skipped = 0;
+  for (let i = 0; i < evs.length; i++){
     const ev = evs[i];
     try { apply(S, ev); post(S, ev); } catch (e) { console.warn("skip", ev, e); }
   }
@@ -236,6 +283,9 @@ function feeOf(p){
   const arm = a => (p.en[a] || []).some(c => !(p.missed || []).includes(c + "_" + a));
   return arm("L") && arm("R") ? FEE_TWO : FEE_ONE;
 }
+// いまの料金（1つも出られなくなった人は0円）と、受け取った金額（got）との差。＋はあともらう、−は返す
+function feeNow(S, p){ return S.started && !p.excluded && !p.keys.length ? 0 : feeOf(p); }
+function dueOf(S, p){ return p.paid ? feeNow(S, p) - (p.got || 0) : 0; }
 function handOf(p){ return feeOf(p) === FEE_TWO ? "ツーハンド" : "ワンハンド"; }
 // 1人だけのクラスの、ひとつ上のクラス（S +75 はなし）
 const UP = { "WMN": [], "C-75": ["C+75"], "C+75": ["B"], "B": ["A"], "A": ["S-75", "S+75"], "S-75": ["S+75"], "S+75": [] };
@@ -266,8 +316,15 @@ function lateJoin(S, pid){
   p.keys.forEach(k => { if (begun(S, k)) p.missed.push(k); else { S.br[k].ent[pid] = { losses: 0, byes: 0, out: false, wd: false }; rebuild(S, k); } });
   p.keys = p.keys.filter(k => !p.missed.includes(k));
 }
+// 入金・検量を取り消してよいか。取り消したら、受付が終わっていない人に戻す
+function canUndo(S, p){ return !S.started || p.excluded || !p.keys.some(k => begun(S, k)); }
+function leave(S, pid){
+  const p = S.players[pid]; if (!S.started || p.excluded) return;
+  p.keys.forEach(k => { delete S.br[k].ent[pid]; rebuild(S, k); });
+  p.excluded = true; p.missed = []; p.keys = entryKeys(p.en);
+}
 // このクラスの試合が1試合でも始まっているか
-function begun(S, k){ const b = S.br[k]; return !!b.hasF || S.m.some(m => m.k === k && (m.st === "p" || m.st === "d")); }
+function begun(S, k){ const b = S.br[k]; return !!b.hasF || !!S.chosen[k] || S.m.some(m => m.k === k && (m.st === "p" || m.st === "d")); }
 // まだ始まっていないクラスの組み合わせを作り直す（試合開始のあとのクラス変更用）
 function rebuild(S, k){
   const b = S.br[k];
@@ -304,6 +361,7 @@ function addPlayer(S, p){
   S.seq = sno ? Math.max(S.seq || 0, sno) : (S.seq || 0) + 1;
   S.players[p.pid] = { name: full, short, full, last, first, enLast, enFirst, kLast: cut(p.kLast), kFirst: cut(p.kFirst), dojo: String(p.dojo || "").trim().slice(0, 30), en, keys,
     no: sno || S.seq, pend: !sno, self: !!p.self, paid: p.paid || null, weighed: !!p.weighed, excluded: false };
+  if (p.paid) S.players[p.pid].got = feeOf(S.players[p.pid]);
   // 試合開始のあとに新しく登録した人：受付（入金・検量）が終わってから、まだ始まっていないクラスにだけ入る
   if (S.started){ S.players[p.pid].excluded = true; lateJoin(S, p.pid); return; }
   keys.forEach(k => { S.br[k].ent[p.pid] = { losses: 0, byes: 0, out: false, wd: false }; });
@@ -327,14 +385,17 @@ function apply(S, ev){
       }
       if (ev.entries){
         const en = normEntries(ev.entries);
-        const keys = entryKeys(en);
-        if (!keys.length) return;
+        const all = entryKeys(en);
+        if (!all.length) return;
+        // 間に合わなかったクラス（missed）が残っているときは、そこには出ないまま、ほかのクラスだけ変える
+        const miss = p.excluded ? [] : (p.missed || []).filter(k => all.includes(k)), keys = all.filter(k => !miss.includes(k));
         // 試合開始のあと：まだ1試合も始まっていないクラスどうしなら変更できる（組み合わせを作り直す）
         const changed = keys.filter(k => !p.keys.includes(k)).concat(p.keys.filter(k => !keys.includes(k)));
-        if (p.excluded){ p.en = en; p.keys = keys; lateJoin(S, ev.pid); break; }
+        if (p.excluded){ dropPairs(S, ev.pid, p.keys.filter(k => !keys.includes(k))); p.en = en; p.keys = keys; lateJoin(S, ev.pid); break; }
         if (S.started && changed.some(k => begun(S, k))) return;
         p.keys.forEach(k => delete S.br[k].ent[ev.pid]);
-        p.en = en; p.keys = keys;
+        dropPairs(S, ev.pid, p.keys.filter(k => !keys.includes(k)));
+        p.en = en; p.keys = keys; p.missed = miss;
         keys.forEach(k => { S.br[k].ent[ev.pid] = { losses: 0, byes: 0, out: false, wd: false }; });
         if (S.started) changed.forEach(k => rebuild(S, k));
       }
@@ -345,11 +406,12 @@ function apply(S, ev){
       // 試合開始のあとは、まだトーナメントに入っていない人（受付が終わっていない人）だけ取り消せる
       if (S.started && !p.excluded) return;
       p.keys.forEach(k => delete S.br[k].ent[ev.pid]);
+      dropPairs(S, ev.pid, KEYS);
       delete S.players[ev.pid];
       break;
     }
     case "start": {
-      S.started = true;
+      S.started = true; if (!S.startId) S.startId = ev.id;
       // 受付（入金・検量）が終わっていない人は、トーナメントに入れない
       Object.keys(S.players).forEach(pid => { const p = S.players[pid]; if (!entryOK(p)){ p.excluded = true; p.keys.forEach(k => delete S.br[k].ent[pid]); } });
       break;
@@ -363,7 +425,8 @@ function apply(S, ev){
       p.en[arm] = (p.en[arm] || []).filter(c => c !== cls); if (!p.en[arm].length) delete p.en[arm];
       p.keys = p.keys.filter(k => k !== ev.k);
       const after = p.keys.length ? feeOf(p) : 0;
-      p.refund = (p.refund || 0) + (before - after);
+      p.refund = (p.refund || 0) + (before - after); p.got = (p.got || 0) - (before - after);
+      dropPairs(S, ev.pid, [ev.k]);
       (p.dropped = p.dropped || []).push(ev.k);
       break;
     }
@@ -403,10 +466,13 @@ function apply(S, ev){
       if (n < S.ntab) for (let i = n; i < TABLES; i++){ S.claim[i] = null; S.tableKey[i] = null; S.help[i] = null; }
       S.ntab = n; break;
     }
-    case "pay": { const p = S.players[ev.pid]; if (!p) return; p.paid = ev.method === "paypay" ? "paypay" : "cash"; lateJoin(S, ev.pid); break; }
-    case "unpay": { const p = S.players[ev.pid]; if (!p || (S.started && !p.excluded)) return; p.paid = null; break; }
+    case "pay": { const p = S.players[ev.pid]; if (!p || p.paid) return; p.paid = ev.method === "paypay" ? "paypay" : "cash"; p.got = +ev.amt > 0 ? +ev.amt : feeOf(p); lateJoin(S, ev.pid); break; }
+    // 差額をもらった（＋）・返した（−）。2台で同時に押しても1回だけ数える（from：押す前の受け取った金額）
+    case "settle": { const p = S.players[ev.pid], a = +ev.amt || 0; if (!p || !p.paid || (p.got || 0) !== +ev.from) return; p.got = (p.got || 0) + a; p.refund = Math.max(0, (p.refund || 0) - a); break; }
+    // まちがえて押した入金・検量の取り消し（試合開始のあとは、出るクラスがまだ1つも始まっていない人だけ）
+    case "unpay": { const p = S.players[ev.pid]; if (!p || !canUndo(S, p)) return; leave(S, ev.pid); p.paid = null; p.got = 0; break; }
     case "weigh": { const p = S.players[ev.pid]; if (!p) return; p.weighed = true; lateJoin(S, ev.pid); break; }
-    case "unweigh": { const p = S.players[ev.pid]; if (!p || (S.started && !p.excluded)) return; p.weighed = false; break; }
+    case "unweigh": { const p = S.players[ev.pid]; if (!p || !canUndo(S, p)) return; if (needWeigh(p)) leave(S, ev.pid); p.weighed = false; break; }
     case "simulate": simulateAll(S, ev); break;
     case "autoassign": S.autoAssign = !!ev.on; break;
     // お客さん（選手・観客）の画面の更新の間隔（秒）。試合の中身には関係しない
@@ -422,6 +488,7 @@ function apply(S, ev){
     case "claim": {
       // 運営が「このクラスをこの台でやる」と選んだ
       const k = ev.k, i = ev.table;
+      if (S.started && KEYS.includes(k) && used(S, k) && !prelimDone(S.br[k])) S.chosen[k] = true;
       if (S.help[i] === k) return;   // 手伝い中の台の担当が同じクラスを選んだだけ（もとの台の担当はそのまま）
       S.help[i] = null;
       if (!KEYS.includes(k) || !(i >= 0 && i < S.ntab) || !used(S, k) || prelimDone(S.br[k])) return;
@@ -435,21 +502,22 @@ function apply(S, ev){
     // セミファイナルが全部終わったあと、運営が「決勝を始める」を押した
     case "finals2": if (S.finals) S.finals2 = true; break;
     case "result": {
-      const m = S.m[ev.mid];
+      const m = findMatch(S, ev);
       const w = S.fix[ev.id] != null ? S.fix[ev.id] : ev.w;
       // 組み合わせが変わっていたら（前の結果を直した影響）、この結果は使わない
       if (!m || m.st === "d" || (w !== m.a && w !== m.b) || (ev.a && !((ev.a === m.a && ev.b === m.b) || (ev.a === m.b && ev.b === m.a)))){ S.skipped++; return; }
       finish(S, m, w, ev.t, false);
+      if (m.table == null && ev.tb != null) m.table = ev.tb;   // おくれて届いた結果も「この台の最近の結果」に出す
       m.evId = ev.id; S.applied++;
       break;
     }
     case "withdraw": {
-      const p = S.players[ev.pid]; if (!p) return;
+      const p = S.players[ev.pid]; if (!p || S.unwd.has(ev.id)) return;
       const keys = ev.k ? [ev.k] : p.keys;
       keys.forEach(k => {
         const b = S.br[k]; const e = b && b.ent[ev.pid];
         if (!e || e.out || b.champ) return;
-        e.wd = true;
+        e.wd = true; e.wdEv = ev.id;
         const m = S.m.find(x => x.k === k && (x.st === "q" || x.st === "p") && (x.a === ev.pid || x.b === ev.pid));
         if (m) finish(S, m, m.a === ev.pid ? m.b : m.a, ev.t, true);
         if (!e.out){ e.losses = 2; e.out = true; if (b.elimRd[ev.pid] == null) b.elimRd[ev.pid] = e.losses && b.rounds.L.length ? b.rounds.L.length - 1 : -1; }
@@ -462,6 +530,15 @@ function apply(S, ev){
   }
 }
 
+// 結果の記録から、どの試合かを探す。ほかのクラスの試合が増えたり減ったりして番号がずれても、同じ試合を見つけられる
+// 何回戦目か（rd）も見る：別のスマホが引き継いで組み合わせが変わったあとに、前のスマホの古い結果が、同じ2人の別の試合に入らないようにする
+function findMatch(S, ev){
+  if (!ev.k) return S.m[ev.mid];
+  const same = m => !!m && m.k === ev.k && m.pool === ev.pool && (m.rd == null ? null : m.rd) === (ev.rd == null ? null : ev.rd) && m.st !== "x" && pk(m.a, m.b) === pk(ev.a, ev.b);
+  return same(S.m[ev.mid]) ? S.m[ev.mid] : S.m.find(same);
+}
+// 登録を消した人・クラスを変えた人の指名戦を消す（相手の「指名戦」ボタンが動かなくならないように）
+function dropPairs(S, pid, ks){ ks.forEach(k => { if (S.pairs[k]) S.pairs[k] = S.pairs[k].filter(x => !x.includes(pid)); }); }
 // 指名戦を変えられないとき：そのクラスに台を割り当てた、または試合が始まった
 function pairLocked(S, k){ return begun(S, k) || (S.claim || []).includes(k) || (S.tableKey || []).includes(k); }
 function finish(S, m, w, t, wd){
@@ -471,7 +548,7 @@ function finish(S, m, w, t, wd){
   const b = S.br[m.k];
   b.played[pk(m.a, m.b)] = 1;
   const who = p => (S.players[p] ? S.players[p].full : p);
-  S.lastEnd[who(w)] = t; S.lastEnd[who(l)] = t;
+  [w, l].forEach(p => { S.lastEnd[who(p)] = Math.max(S.lastEnd[who(p)] == null ? t : S.lastEnd[who(p)], t); });
   const el = b.ent[l], ew = b.ent[w];
   if (m.pool === "W" || m.pool === "L"){
     el.losses = wd ? 2 : el.losses + 1;
@@ -512,8 +589,7 @@ function simulateAll(S, ev){
 
 function post(S, ev){
   if (!S.started) return;
-  const rng = rngFrom(hstr(String(ev.id)));
-  KEYS.forEach(k => pair(S, S.br[k], rng, ev.t));
+  KEYS.forEach(k => pair(S, S.br[k], ev.t));
   if (S.finals){
     // セミファイナルを分けるとき：先に全クラスのセミファイナル、全部終わってから決勝
     KEYS.forEach(k => {
@@ -524,12 +600,12 @@ function post(S, ev){
         S.m.push(nm); S.finalOrder.push(nm.id); b.hasSF = true;
       }
     });
-    const semiLeft = S.m.some(m => m.pool === "SF" && m.st !== "d" && m.st !== "x");
     // セミファイナルがあったときは、運営が「決勝を始める」を押すまで決勝を出さない
+    // 押したあとは、クラスごとに出す（結果を直して1つのクラスがセミファイナルに戻っても、ほかのクラスの決勝は消えない）
     const waitF2 = S.m.some(m => m.pool === "SF" && m.st !== "x") && !S.finals2;
     KEYS.forEach(k => {
       const b = S.br[k];
-      if (!semiLeft && !waitF2 && b.ready && !b.hasF && !b.champ){
+      if (!waitF2 && b.ready && !b.hasF && !b.champ){
         const alive = Object.keys(b.ent).filter(p => !b.ent[p].out);
         alive.sort((x, y) => b.ent[x].losses - b.ent[y].losses);
         const nm = { id: S.m.length, k, pool: "F", a: alive[0], b: alive[1], st: "q", table: null, w: null, t0: ev.t };
@@ -540,7 +616,7 @@ function post(S, ev){
   assign(S);
 }
 
-function pair(S, b, rng, t){
+function pair(S, b, t){
   if (b.champ || b.ready || b.semiReady) return;
   const ids = Object.keys(b.ent); if (!ids.length) return;
   const alive = ids.filter(p => !b.ent[p].out);
@@ -563,8 +639,8 @@ function pair(S, b, rng, t){
     if (S.semi && alive.length === 3 && W.length === 1 && L.length === 2 && !b.hasSF){ b.semiReady = true; return; }
     if (!alive.length) return;
   }
-  if (!aW && W.length >= 2) makeRound(S, b, W, "W", rng, t);
-  if (!aL && L.length >= 2){ const Lp = lPick(S, b, L); if (Lp && Lp.length >= 2) makeRound(S, b, Lp, "L", rng, t); }
+  if (!aW && W.length >= 2) makeRound(S, b, W, "W", t);
+  if (!aL && L.length >= 2){ const Lp = lPick(S, b, L); if (Lp && Lp.length >= 2) makeRound(S, b, Lp, "L", t); }
 }
 
 
@@ -601,8 +677,11 @@ function lPick(S, b, L){
   return old.length >= 2 ? old : (L.length >= 2 ? L : null);
 }
 
-function makeRound(S, b, ids, pool, rng, t){
+function makeRound(S, b, ids, pool, t){
   const R = b.rounds[pool];
+  // くじは「この大会・クラス・本戦か敗者復活戦か・何回戦目か」で決める。だれのスマホで入れても、同じ結果なら同じ組み合わせになる
+  // （ほかのクラスの組み合わせにも影響しない）
+  const rng = rngFrom(hstr([S.startId, b.k, pool, R.length].join("|")));
   // 指名戦：本戦の1回戦だけ。2人ともこのクラスにいるときだけ使う
   const fixed = [];
   if (pool === "W" && !R.length && S.pairs && (S.pairs[b.k] || []).length){
@@ -894,7 +973,7 @@ function record(S, k, p){
 }
 
 // ===== 画面部分 =====
-const APP_VER = "12月30日 14:00（練習用）";   // 作った日時（build.sh が書きこむ）
+const APP_VER = "12月30日 23:32（練習用）";   // 作った日時（build.sh が書きこむ）
 const ui = { tab: "match", br: DEFAULT_ORDER[0], eR: null, eL: null, role: null, desk: null, f: {} };
 let evs = [], serverEvs = [], outbox = [], sentIds = new Set();
 let S = freshState(), mode = "loading", db = null, canWrite = true, note = "", lastT = 0, flushing = false;
@@ -922,9 +1001,9 @@ function canInput(m){
 }
 
 function recompute(){
-  evs.sort((a, b) => (a.t - b.t) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // 記録係に届いた順（まだ送っていないものは最後）のまま計算する。全部のスマホで同じ順番になる
   S = replay(evs);
-  if (evs.length) lastT = Math.max(lastT, evs[evs.length - 1].t);
+  evs.forEach(e => { if (+e.t > lastT) lastT = +e.t; });
 }
 
 // ---------- 保存（ネットが切れても端末に一時保存して、つながったら自動で送る） ----------
@@ -938,7 +1017,7 @@ function mergeEvs(){
   outbox = outbox.filter(e => !ids.has(e.id));
   if (outbox.length !== n) saveOutbox();
   evs = serverEvs.concat(outbox);
-  recompute();
+  recompute(); checkDone();
 }
 function withTimeout(p, ms){ return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: "timeout" }), ms))]); }
 async function flush(){
@@ -1004,12 +1083,50 @@ async function poll(){
     const r = await withTimeout(gasCall("getEvents", serverEvs.length), 20000);
     const before = serverEvs.length;
     serverEvs = (r.from === 0 ? [] : serverEvs).concat(r.evs || []);
-    online = true; ui.lastSync = Date.now();
+    online = true; ui.lastSync = Date.now(); ui.solo = false;
     if (!dataReady){ dataReady = true; ui.deskSeenTable = undefined; mergeEvs(); if (isAdmin() && !S.started) ui.tab = "entry"; render(); }
     else if (serverEvs.length !== before || r.from === 0){ mergeEvs(); render(); }
+    else if (ui.lastHtml && ui.lastHtml.includes("更新できていません")) render();
   } catch (e) {}
   polling = false;
 }
+// つながっているかを確かめてから fn をする。送れていない記録を先に送り、いちばん新しい記録も取ってくる
+// つながらないときは、何もしないで知らせる（つながらないまま次のクラスを始めると、ほかのスマホと食いちがうため）
+let netWait = false;
+// いま新しい記録を取ってくる。取りに行っている途中なら、終わるのを待ってからもう一度確かめる
+async function freshPoll(ms){
+  const t0 = Date.now(); let n = 0;
+  while (Date.now() - t0 < ms){
+    if (!polling){ await poll(); n++; }
+    if ((ui.lastSync || 0) >= t0) return true;
+    if (n >= 2) return false;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return false;
+}
+async function withNet(what, note2, fn){
+  if (mode !== "gas" || (ui.solo && isAdminLike())) return fn();   // 本部で「自分1人で入力している」を選んだあとは、つながるまで聞かない
+  if (netWait) return;
+  netWait = true; let stop = false;
+  const hq = isAdminLike(), btns = [{ label: "やめる", cls: "ghost", fn: () => { stop = true; } }];
+  choose("つながっているか確認しています…", btns, true);
+  const t0 = Date.now(), max = hq ? 7000 : 12000, left = () => outbox.some(e => !sentIds.has(e.id));
+  let ok = false;
+  while (!stop && online && Date.now() - t0 < max){
+    if (left()) flush(); else if (await freshPoll(max) && !left()){ ok = true; break; }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  netWait = false;
+  if (modalBtns === btns) modalBtns = null; else stop = true;
+  if (stop) return render();
+  if (!ok && hq) return choose(`このスマホは今、ネットにつながっていません。<br><br><b>ほかの人も、スマホで結果を入力していますか？</b>`, [
+    { label: "自分1人で入力している<br>→ 進む", cls: "ghost", wide: true, fn: () => { ui.solo = true; fn(); render(); } },
+    { label: "ほかの人も入力している<br>→ やめる", cls: "ghost", wide: true, fn: () => toast("つながってから、もう一度押してください") }], true);
+  if (!ok) return warn("ネットにつながっていないので、" + what + "。つながってから、もう一度押してください。" + note2);
+  fn(); render();
+}
+// 本部の人の操作か（「クラスを選ぶ」の途中は ui.desk が空になるので、hqPick も見る）
+const isAdminLike = () => isAdmin() || (isStaff() && !!ui.hqPick);
 // 受付番号（Googleの係が番号を決めるまでは「確認中」）
 function noOf(pl){ return mode === "gas" && pl.pend ? '<span class="pend">確認中…</span>' : pl.no; }
 const LKEY = () => ui.practice ? "awpr_practice_events" : "awpr_events";
@@ -1039,10 +1156,11 @@ function stopPractice(){
 
 // できなかったときのお知らせ。「閉じる」を押すまで消えない（入力していた中身はそのまま残る）
 let warnText = "";
-function warn(t){ note = ""; warnText = t; try { document.activeElement.blur(); } catch (e) {} render(); }
+function warn(t){ ui.warnAt = Date.now(); note = ""; warnText = t; try { document.activeElement.blur(); } catch (e) {} render(); }
 function toast(t){ note = t; render(); clearTimeout(toastTimer); toastTimer = setTimeout(() => { note = ""; render(); }, 3500); }
 // 確認画面。buttons: [{label, cls, fn}]
-function choose(text, buttons, noCancel){ modalText = text; modalBtns = noCancel ? buttons : buttons.concat([{ label: "やめる", cls: "ghost", fn: null }]); render(); }
+const TAP_WAIT = 400;   // 確認の画面が出てから、この時間（ミリ秒）はボタンを効かなくする
+function choose(text, buttons, noCancel){ ui.modalAt = Date.now(); modalText = text; modalBtns = noCancel ? buttons : buttons.concat([{ label: "やめる", cls: "ghost", fn: null }]); render(); }
 function ask(text, ok, fn){ choose(text, [{ label: ok, cls: "main", fn }]); }
 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
@@ -1078,7 +1196,8 @@ function roleLabel(){
   return "";
 }
 function header(){
-  const st = (mode === "db" || mode === "gas") ? (online ? '<span class="live"><i></i>リアルタイム更新中</span>' : '<span class="live off">オフライン</span>')
+  const st = mode === "gas" && !dataReady ? '<span class="live off">読み込み中…</span>' : mode === "gas" && online && staleNow() ? '<span class="live off">更新できていません</span>'
+    : (mode === "db" || mode === "gas") ? (online ? '<span class="live"><i></i>リアルタイム更新中</span>' : '<span class="live off">オフライン</span>')
     : mode === "local" ? (ui.practice ? '<span class="live off">練習モード</span>' : '<span class="live off">練習用</span>') : '<span class="live off">読み込み中…</span>';
   // 更新ボタンは画面の上にも出す（下だけだと気づかれにくいため）
   const rf = ui.role ? `<button class="hdrrf" data-a="refresh">⟳ 更新</button>` : "";
@@ -1086,14 +1205,19 @@ function header(){
 }
 // 練習中は、画面のいちばん上にずっと帯を出す（スクロールしても消えない）
 function practiceBan(){ return `<div class="practicebar"><span><b>練習中</b>（本番ではありません・この端末だけ）</span></div><div class="practicesp"></div>`; }
+// しばらく新しい記録を取れていないか（電波の印が出ていても、通じていないことがある）
+// 画面を閉じていた間は数えない。運営は15秒、見る人は更新の間隔の2回分＋10秒
+let shownAt = Date.now();
+function staleNow(){ return mode === "gas" && dataReady && Date.now() - Math.max(ui.lastSync || 0, shownAt) > (ui.role === "staff" ? 15000 : S.pace * 2000 + 10000); }
 function banners(){
   let h = "";
+  if (online && staleNow()){ const t = new Date(ui.lastSync || Date.now()); h += `<div class="ban warn">${t.getHours()}時${String(t.getMinutes()).padStart(2, "0")}分から、新しい記録を取れていません。ほかの人の入力が、この画面に出ていないかもしれません。</div>`; }
   if ((mode === "db" || mode === "gas") && !online) h += `<div class="ban warn">ネットに接続されていません。入力した結果はこの端末に保存して、つながったら自動で送ります。</div>`;
   // 送るのに5秒以上かかっているものだけ知らせる（ふつうはすぐ送れるので出さない）
   const late = outbox.filter(e => !sentIds.has(e.id) && Date.now() - (e.t || 0) > 5000).length;
   if ((mode === "db" || mode === "gas") && late) h += `<div class="ban warn">電波が弱いため、まだ送れていない記録が${late}件あります。電波がつながると自動で送ります。</div>`;
   if (ui.role === "staff" && !canWrite) h += `<div class="ban">この端末では入力できません（見るだけ）</div>`;
-  h += soloBanner();
+  h += dueBanner() + soloBanner();
   return h;
 }
 // ---------- 1人だけのクラス ----------
@@ -1232,7 +1356,9 @@ function viewDesk(){
     h += `<div class="card center"><p class="big">${esc(keyLabel(k))}の予選が終わりました</p><p class="sub">次に${TNAME[i]}でやるクラスを選んでください。</p>
       <button class="btn main" data-a="nextcls">次のクラスを選ぶ</button></div>`;
   } else if (!k || (S.claim[i] !== k && S.tableKey[i] !== k)){
-    const now = S.claim[i] || S.tableKey[i];
+    const now = S.claim[i] || S.tableKey[i], mid = S.tables[i];
+    // いまの試合が残っているときは、その結果を入れるまで試合を出しておく
+    if (mid != null && S.m[mid].k === k) return h + `<div class="card center"><p class="big">「${esc(keyLabel(k))}」は、この試合で終わりです</p><p class="sub">いまの試合の結果を入れてください。そのあとは、${now ? `${TNAME[i]}で「${esc(keyLabel(now))}」が始まります。` : `次のクラスを選べます。`}</p></div>${matchCard(S.m[mid], "いまの試合")}`;
     h += `<div class="card center"><p class="big">担当のクラスが変わっています</p><p class="sub">${now ? `いま${TNAME[i]}は「${esc(keyLabel(now))}」になっています。` : `${TNAME[i]}には、まだクラスが入っていません。`}</p>
       <button class="btn main" data-a="pickmode" data-v="table">クラスと台を選び直す</button></div>`;
     return h;
@@ -1248,8 +1374,8 @@ function viewDesk(){
     if (shared) h = h.replace('</div>', `</div><div class="card center sub">「${esc(keyLabel(k))}」は、<b>${sharedN(S, k)}つの台に分けて進行中</b>です。<br>次の試合は、空いた台から順に入ります。</div>`);
     if (q.length) h += `<div class="card"><div class="lbl">${shared ? "このクラスの次の試合（空いた台から順に入ります）" : "この台の次の試合"}</div>${q.slice(0, 3).map((m, j) => `<div class="row"><span class="n">${j + 1}</span><span class="grow">${vsTxt(m)}</span><span class="sm">${POOL[m.pool]}</span></div>`).join("")}</div>`;
   }
-  const done = S.m.filter(m => m.st === "d" && m.table === i && (m.pool === "W" || m.pool === "L")).sort((x, y) => (y.te || 0) - (x.te || 0)).slice(0, 6);
-  if (done.length) h += `<div class="card"><div class="lbl">この台の最近の結果（まちがえたら「修正する」）</div>${done.map(m => resultRow(m, true)).join("")}</div>`;
+  const done = S.m.filter(m => m.st === "d" && m.table === i && (m.pool === "W" || m.pool === "L")).sort((x, y) => (y.te || 0) - (x.te || 0)).filter((m, j) => j < 6 || notSent(m));
+  if (done.length) h += `<div class="card"><div class="lbl">この台の最近の結果（まちがえたら「修正する」）</div>${done.some(notSent) ? `<div class="sub">「まだ届いていない」は、このスマホにだけある結果です。つながると自動で届きます。</div>` : ""}${done.map(m => resultRow(m, true)).join("")}</div>`;
   return h;
 }
 // 台が空いているのに試合が入らない理由
@@ -1264,9 +1390,10 @@ function waitReason(i, k){
   }
   return `<p class="sub">このクラスのほかの試合が終わると、次の組み合わせが自動で決まります。</p>`;
 }
+function notSent(m){ return mode === "gas" && Date.now() - (m.te || 0) > 5000 && outbox.some(e => e.id === m.evId && !sentIds.has(e.id)); }
 function resultRow(m, withFix){
   const l = m.w === m.a ? m.b : m.a;
-  return `<div class="row"><span class="grow"><b>○ ${nm(m.w, m.k)}</b> <span class="sm">vs</span> <span class="lose">${nm(l, m.k)}</span>${m.wd ? " <em>棄権</em>" : ""}<br><span class="sm">${esc(keyLabel(m.k))}・${POOL[m.pool]}</span></span>
+  return `<div class="row"><span class="grow"><b>○ ${nm(m.w, m.k)}</b> <span class="sm">vs</span> <span class="lose">${nm(l, m.k)}</span>${m.wd ? " <em>棄権</em>" : ""}${notSent(m) ? " <em>まだ届いていない</em>" : ""}<br><span class="sm">${esc(keyLabel(m.k))}・${POOL[m.pool]}</span></span>
     ${withFix && !m.wd && m.evId && isStaff() ? `<button class="x" data-a="fix" data-mid="${m.id}">修正する</button>` : ""}</div>`;
 }
 
@@ -1282,18 +1409,27 @@ function confirmFix(m, w){
   const test = replay(evs.concat([{ id: "zz_test", t: lastT + 1, type: "fix", target: m.evId, w }]));
   const lost = S.applied - test.applied;
   const msg = `<b>${nm(w, m.k)}</b> さんの勝ちに修正しますか？` + (lost > 0
-    ? `<br><br><b class="red">この試合のあとに入力された ${lost} 試合の結果が取り消されます。</b><br><small>組み合わせが変わるため、その試合はもう一度行う必要があります。</small>`
+    ? `<br><br><b class="red">同じクラスで、このあとに入力した ${lost} 試合の結果が取り消されます。</b><br><small>組み合わせが変わるため、その試合はもう一度行う必要があります。ほかのクラスの結果は変わりません。</small>`
     : "");
   ask(msg, "修正する", () => push({ type: "fix", target: m.evId, mid: m.id, w }));
 }
 
 function confirmClaim(k, i){
   ask(`<b>${esc(keyLabel(k))}</b> を <b>${TNAME[i]}</b> で担当します。<br>よろしいですか？`, "はい、担当します", () => {
-    const cur = S.claim[i];
-    if (cur !== k) push({ type: "claim", k, table: i });
-    if (ui.hqPick){ ui.desk = "hq"; ui.hqPick = false; ui.tab = "match"; }
-    else { ui.desk = i; ui.deskKey = k; ui.tab = "desk"; }
-    ui.step = null; ui.fixedTable = null; saveRole(); render();
+    const go = () => {
+      if (S.claim[i] !== k && S.help[i] !== k) push({ type: "claim", k, table: i });
+      if (ui.hqPick){ ui.desk = "hq"; ui.hqPick = false; ui.tab = "match"; }
+      else { ui.desk = i; ui.deskKey = k; ui.tab = "desk"; }
+      ui.step = null; ui.fixedTable = null; saveRole(); render();
+    };
+    // もうこの台でやっているクラスの引き継ぎは、そのまま入れる。新しくクラスを始めるときは、つながっているか確かめる
+    if (S.claim[i] === k || S.tableKey[i] === k) return go();
+    withNet("次のクラスは選べません", "いまのクラスの試合の結果は、つながらなくても入力できます。", () => {
+      // 確かめている間に、ほかの台で始まっていたら知らせる
+      const at = S.claim.indexOf(k) >= 0 ? S.claim.indexOf(k) : S.tableKey.indexOf(k);
+      if (claimBlock(S, k) || (at >= 0 && at !== i)) return warn(at >= 0 && at !== i ? "このクラスは、先に" + TNAME[at] + "で始まりました。もう一度クラスを選んでください" : "このクラスは、いま始められません。もう一度クラスを選んでください");
+      go();
+    });
   });
 }
 // ---------- 困ったときのメモ ----------
@@ -1301,9 +1437,11 @@ function viewHelp(){
   const q = (t, a) => `<div class="hq"><b>${t}</b><div>${a}</div></div>`;
   return `<div class="card"><div class="bh"><b style="font-size:18px">困ったとき</b><button class="x2" data-a="help">閉じる</button></div>
   ${q("結果を間違えて入力した", "その結果の横の「修正する」を押して、正しい勝者を選びます。台の担当は「この台の最近の結果」、本部は「試合入力」の「最近の結果」か「トーナメント表」から修正できます。")}
-  ${q("選手が来ない・けがをした", "本部の「トーナメント表」でそのクラスを選び、いちばん下の「棄権の処理」でその人の「棄権」を押します。試合中・試合待ちなら相手の勝ちになります。")}
-  ${q("ネットが切れた", "<b>ページは閉じずに</b>そのまま入力を続けてください。結果はその端末に保存され、つながったら自動で送られます。早くつなぎたいときは、近くの人のスマホのテザリングにつなぎます。")}
-  ${q("スマホの電池が切れた・壊れた", "別の端末でページを開き、「運営」→「台の担当」→ 同じクラス（「〇台で試合中」と出ています）→ 同じ台、の順に選ぶと続きから入力できます。直前の結果が出ているかを確認してから続けてください。")}
+  ${q("選手が来ない・けがをした", "本部の「トーナメント表」でそのクラスを選び、いちばん下の「棄権の処理」でその人の「棄権」を押します。試合中・試合待ちなら相手の勝ちになります。まちがえたときや、やっぱり出るときは、その下の「棄権を取り消す」を押します。<br>ネットが切れている台のクラスでは、つながるまで「棄権」を押さないでください。もう押したときは、つながったあとに、その台で入れた結果が残っているか確かめてください。消えていたら「棄権を取り消す」を押して、もう一度「棄権」を押します。")}
+  ${q("ネットが切れた", "<b>ページは閉じずに</b>、今のクラスの結果をそのまま入力してください。結果はそのスマホに残り、つながったら自動で届きます。近くの人のスマホのテザリングにつなぐと早いです。<br>台の担当は、つながるまで次のクラスを選べません。今のクラスが終わったら、つながるのを待ちます。")}
+  ${q("ネットが切れたまま戻らない", "つながっている別のスマホで続けます。前のスマホの「この台の最近の結果」で「まだ届いていない」と出ている試合を、下から順に入れ直してください（下の方が古い試合です）。同じ結果を入れれば、次の組み合わせも同じになります。")}
+  ${q("スマホの電池が切れた・壊れた", "別のスマホでページを開き、「運営」→「台の担当」→ 同じクラス（「〇台で試合中」と出ています）の順に選ぶと、続きから入力できます。直前の結果が入っているか確かめて、足りない分は古い順に入れ直してください。")}
+  ${q("「入金」や「検量」をまちがえて押した", "「出場登録」でその人の「修正する」を押すと、いちばん下に「入金を取り消す」「検量OKを取り消す」があります。もう試合が始まっているクラスに出ている人は、取り消せません。")}
   ${q("担当のクラスが終わった", "「次のクラスを選ぶ」を押して、「次はこれ」と出ているクラスを選びます。左がまだ残っていても、左が終わったクラスの右なら始められます。")}
   ${q("台が空いているのに試合が入らない", "次の試合の選手が、ほかの台で試合中のことがあります（両腕・ダブルエントリーの人など）。画面に理由が出ているので、その試合が終わるのを待てば自動で入ります。")}
   ${q("受付でクラスを間違えた・検量で体重がオーバーした", "本部の「出場登録」で、その人の「修正する」を押してクラスを直します。試合が始まったあとでも、まだ試合が始まっていないクラスになら移れます。−75のクラスに移るときは、検量の確認が出ます。")}
@@ -1316,29 +1454,88 @@ function viewHelp(){
   <button class="btn ghost" data-a="help">閉じる</button></div>`;
 }
 // ---------- 受付：入金と検量 ----------
+const yen = n => Math.abs(n).toLocaleString() + "円";
+// 試合開始のあとに受付する人の、もう始まっているクラス
+function lateKeys(pl){ return S.started && pl.excluded ? pl.keys.filter(k => begun(S, k)) : []; }
+// お金を受け取る前（検量の前も）に、もう始まっているクラスがないか確かめる。あれば知らせて true を返す
+function lateStop(pid, took){
+  const pl = S.players[pid], bad = pl ? lateKeys(pl) : []; if (!bad.length) return false;
+  const rest = pl.keys.filter(k => !bad.includes(k)), names = ks => ks.map(k => esc(keyLabel(k))).join("・");
+  const head = `<div class="paybox"><div class="sub">受付番号 ${noOf(pl)}</div><b>${rubyName(pl, true)}</b> さん<br><br><b class="red big2">${names(bad)} は、もう試合が始まっています</b><br>`;
+  const btns = [];
+  if (rest.length){
+    const en = {}; ["L","R"].forEach(a => { en[a] = (pl.en[a] || []).filter(c => rest.includes(c + "_" + a)); });
+    btns.push({ label: `${names(rest)} だけに出る（${yen(FEE_ONE)}）`, cls: "main", fn: () => { push({ type: "edit", pid, entries: en }); setTimeout(() => startPay(pid), 50); } });
+  }
+  btns.push({ label: "ほかのクラスに変える", cls: rest.length ? "ghost" : "main", fn: () => { ui.tab = "entry"; ui.payAfterEdit = pid; act("edit", { pid, toArm: 1 }); } });
+  btns.push({ label: "出場しない（登録を取り消す）", cls: "ghost red2", fn: () => cancelEntry(pid) });
+  choose(head + (took ? `お金を受け取っていたら、いったん返してください。まだ入金の記録はしていません。</div>` : `お金は、まだ受け取らないでください。</div>`), btns);
+  return true;
+}
+// 差額（あともらう・返す）
+function dueText(pl){ const n = dueOf(S, pl); return n > 0 ? `あと<b class="red">${yen(n)}</b>もらってください` : `<b class="red">${yen(n)}</b>返してください`; }
+function askDue(pid){
+  const pl = S.players[pid], n = pl ? dueOf(S, pl) : 0; if (!n) return;
+  choose(`<div class="paybox"><b>${rubyName(pl, true)}</b> さん<div class="sub" style="margin-top:14px">${n > 0 ? "あともらうお金" : "返すお金"}</div><div class="payamt" style="margin-top:0">${yen(n)}</div><div class="sub">受け取った金額 ${yen(pl.got || 0)}<br>今の料金 ${yen(feeNow(S, pl))}</div></div>`, [
+    { label: n > 0 ? yen(n) + "もらいました" : yen(n) + "返しました", cls: "main", wide: true, fn: () => settle(pid, n) },
+    { label: "あとで", cls: "ghost", fn: () => toast("画面の上のお知らせに残しておきます") }], true);
+}
+function settle(pid, n){ const pl = S.players[pid]; if (!pl || dueOf(S, pl) !== n) return warn("ほかのスマホで、もう済んでいるようです。画面の上のお知らせを確かめてください"); push({ type: "settle", pid, amt: n, from: pl.got || 0 }); toast(n > 0 ? "もらった金額を記録しました" : "返した金額を記録しました"); }
+// 本部・受付の画面の上に出すお知らせ：差額がある人・間に合わなかった人
+function dueBanner(){
+  if (!isAdmin()) return "";
+  const ps = Object.keys(S.players).filter(p => dueOf(S, S.players[p])); if (!ps.length) return "";
+  return `<div class="solo"><div class="soloh">⚠ お金の差額がある人がいます（${ps.length}人）</div>${ps.map(p => { const pl = S.players[p], n = dueOf(S, pl), ms = pl.missed || [];
+    return `<div class="solorow"><b class="big2">${rubyName(pl, true)} さん</b>（受付番号 ${noOf(pl)}）${ms.length ? `<div>${ms.map(k => esc(keyLabel(k))).join("・")} は、もう試合が始まっていたので<b class="red">出られません</b>。</div>` : ""}<div>${dueText(pl)}<br><span class="sm">受け取った金額 ${yen(pl.got || 0)}</span></div>
+      <div class="solobtns">${ms.length ? `<button class="btn main" data-a="lateedit" data-pid="${p}">ほかのクラスに変える</button>` : ""}<button class="btn ghost" data-a="settle" data-pid="${p}" data-n="${n}">${n > 0 ? yen(n) + "もらいました" : yen(n) + "返しました"}</button></div></div>`; }).join("")}</div>`;
+}
+// まちがえて押した入金・検量の取り消し
+function askUndo(pid, w){
+  const pl = S.players[pid]; if (!pl) return;
+  if (!canUndo(S, pl)) return warn("もう試合が始まっているクラスに出ているので、取り消せません");
+  ask(`<b>${rubyName(pl, true)}</b> さんの${w ? "検量OK" : "入金"}を取り消しますか？<br><small>${w ? "「検量まだ」に戻ります。" : "「未払い」に戻ります。"}</small>`, "取り消す", () => { push({ type: w ? "unweigh" : "unpay", pid }); toast(w ? "検量OKを取り消しました" : "入金を取り消しました"); });
+}
 function startPay(pid, afterWeigh){
   const pl = S.players[pid]; if (!pl) return;
   if (entryOK(pl)) return toast(`No.${noOf(pl)} ${pl.full}さんは、もうエントリー完了です`);
   if (pl.paid && !(needWeigh(pl) && !pl.weighed)) return toast("入金済みです");
   // −75の人は、検量のあとにお支払い
   if (needWeigh(pl) && !pl.weighed) return askWeigh(pid);
+  if (lateStop(pid)) return;
+  const amt = feeOf(pl);   // この画面に出す金額。押すまでの間にほかのスマホでクラスが変わっても、受け取った金額として記録する
   choose(`<div class="paybox"><div class="sub">受付番号 ${noOf(pl)}</div><b>${rubyName(pl, true)}</b> さん<br><span class="sm">${esc(entryText(pl))}</span>
     <div class="payamt">${handOf(pl)}　${feeOf(pl).toLocaleString()}円</div>お金を受け取りましたか？
     ${afterWeigh ? `<div class="sub" style="margin-top:8px">検量OKは、もう記録してあります。<br>財布がないときなどは「あとで払う」を押してください。払いに来たら、受付番号か名前で探して「入金」を押せばOKです。</div>` : ""}</div>`,
-    [{ label: "お金を受け取りました", cls: "main", fn: () => { push({ type: "pay", pid, method: "cash" }); setTimeout(() => showDone(pid), 30); } }]
+    [{ label: "お金を受け取りました", cls: "main", fn: () => {
+      const now = S.players[pid]; if (!now) return warn("この登録は、ほかのスマホで削除されています");
+      if (now.paid) return warn("ほかのスマホで、もう入金済みになっています。お金を二重に受け取っていないか確かめてください");
+      if (lateStop(pid, true)) return;   // この画面を開いている間に始まった
+      push({ type: "pay", pid, method: "cash", amt }); setTimeout(() => showDone(pid), 30); } }]
       .concat(afterWeigh ? [{ label: "あとで払う（検量OKだけ記録）", cls: "ghost", fn: () => toast("検量OKを記録しました。お金はあとで受け取ってください") }] : []), afterWeigh);
 }
+// お金を受け取ったのとほぼ同時に、クラスの試合が始まっていたとき（ほかのスマホの記録が届いてわかる）
+function doneMissed(pid){
+  const pl = S.players[pid]; ui.donePid = null; ui.recMode = null;
+  choose(`<div class="paybox"><b>${rubyName(pl, true)}</b> さん<br><br><b class="red big2">${pl.missed.map(k => esc(keyLabel(k))).join("・")} は、ちょうど試合が始まったので出られません</b><br><br><div class="sub">ほかのクラスに変えるか、お金を返すかを、本人と相談してください。画面の上のお知らせから選べます。</div></div>`, [{ label: "閉じる", cls: "main", fn: () => { window.scrollTo(0, 0); render(); } }], true);
+}
+// 「エントリー完了しました」の画面を開いたままのとき、間に合っていなかったとわかったら知らせる
+function checkDone(){ const pl = ui.donePid && S.players[ui.donePid]; if (pl && (pl.missed || []).length && modalBtns && modalText.includes("donemark")) doneMissed(ui.donePid);
+  else if (pl && pl.paid && dueOf(S, pl) !== ui.doneDue && modalBtns && modalText.includes("donemark")) showDone(ui.donePid); }
 // エントリー完了：自分で「次へ」を押すまで消えない画面
 function showDone(pid){
   const pl = S.players[pid]; if (!pl) return;
+  if ((pl.missed || []).length) return doneMissed(pid);
+  ui.donePid = pid; ui.doneDue = dueOf(S, pl);
   choose(`<div class="paybox"><div class="donemark">✓</div><div class="donettl">エントリー完了しました</div>
     <div class="sub">受付番号 ${noOf(pl)}</div><b class="big2">${rubyName(pl, true)} さん</b><br><span class="sm">${esc(entryText(pl))}</span>
-    <div class="sub" style="margin-top:8px">${handOf(pl)} ${feeOf(pl).toLocaleString()}円　受け取り済み</div></div>`, [
+    <div class="sub" style="margin-top:8px">${handOf(pl)} ${feeOf(pl).toLocaleString()}円${ui.doneDue ? "" : "　受け取り済み"}</div>${ui.doneDue ? `<br><b class="red">ほかのスマホで、クラスが変わりました</b><br>受け取った金額 ${yen(pl.got || 0)}<br><span class="big2">${dueText(pl)}</span>` : ""}</div>`, [
     { label: "次の人の受付へ（出場登録に戻る）", cls: "go", fn: () => { ui.recMode = null; ui.f.f_search = ""; ui.q = ""; ui.skipCapture = true; window.scrollTo(0, 0); render(); } },
+    { label: "まちがえた（入金を取り消す）", cls: "ghost", wide: true, fn: () => askUndo(pid) },
   ], true);
 }
 function askWeigh(pid){
   const pl = S.players[pid]; if (!pl) return;
+  if (lateStop(pid)) return;
   const lc = pl.keys.filter(k => k.startsWith("S-75_") || k.startsWith("C-75_")).map(keyLabel).join("・");
   choose(`<div class="paybox"><div class="sub">受付番号 ${noOf(pl)}　検量</div><b>${rubyName(pl, true)}</b> さん<br><span class="sm">${esc(entryText(pl))}</span>
     <div class="payamt" style="color:var(--navy)">${esc(lc)}</div>検量（体重の確認）はパスしましたか？</div>`, [
@@ -1353,6 +1550,10 @@ function weighFail(pid){
   const moved = [];
   ["L","R"].forEach(a => { entries[a] = entries[a].map(c => { if (c === "S-75" || c === "C-75"){ const n = c.replace("-75", "+75"); moved.push(n); return n; } return c; }); });
   const toCls = [...new Set(moved)].map(clsLabel).join("・");
+  if (S.started && entryKeys(entries).some(k => !pl.keys.includes(k) && begun(S, k)))
+    return choose(`<div class="paybox"><b>${rubyName(pl, true)}</b> さんは −75 に出られません。<br><br><b class="red big2">${esc(toCls)} は、もう試合が始まっています</b></div>`, [
+      { label: "ほかのクラスに変える", cls: "main", fn: () => { ui.tab = "entry"; ui.payAfterEdit = pid; act("edit", { pid, toArm: 1 }); } },
+      { label: "出場しない（登録を取り消す）", cls: "ghost red2", fn: () => cancelEntry(pid) }]);
   const newText = ["L","R"].filter(a => entries[a].length).map(a => armLabel(a) + "：" + entries[a].map(clsLabel).join("・")).join("　");
   choose(`<div class="paybox"><b>${rubyName(pl, true)}</b> さんは −75 に出られません。<br><br><b class="big2">${esc(toCls)} にエントリーしますか？</b><br><span class="sm">変更後：${esc(newText)}</span></div>`, [
     { label: `はい、${toCls} にする`, cls: "main", fn: () => {
@@ -1366,7 +1567,7 @@ function weighFail(pid){
 // 出場をやめる人：お金は受け取らずに登録を取り消す
 function cancelEntry(pid){
   const pl = S.players[pid]; if (!pl) return;
-  ask(`<b>${rubyName(pl, true)}</b> さんの登録を取り消しますか？<br><small>お金は受け取りません。出場者の一覧から消えます。</small>`, "取り消す", () => { push({ type: "remove", pid }); toast("登録を取り消しました"); });
+  ask(`<b>${rubyName(pl, true)}</b> さんの登録を取り消しますか？<br>${pl.got ? `<b class="red">入金済みです。${yen(pl.got)}を返してください。</b><br>` : ""}<small>${pl.got ? "" : "お金は受け取りません。"}出場者の一覧から消えます。</small>`, pl.got ? "返金して取り消す" : "取り消す", () => { push({ type: "remove", pid }); toast("登録を取り消しました"); });
 }
 // 「アプリが重いとき」：選手とお客さんの画面の更新の間隔（S.pace 秒）を選ぶ
 const PACE_TXT = { 5: ["ふつう", "約8秒"], 10: ["軽くする", "約13秒"], 30: ["もっと軽くする", "約33秒"] };
@@ -1383,7 +1584,7 @@ function paceAsk(n){
 // 画面の下のボタン。上の段：よく使うもの、下の段（運営だけ）：困ったときに使うもの
 function footer(){
   if (mode === "loading" || !ui.role) return "";
-  let h = `<footer class="foot"><div class="frow"><button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button>${bigBtn()}<button class="btn sm2" data-a="role" data-v="">トップページに戻る</button></div>`;
+  let h = `<footer class="foot"><div class="frow"><button class="btn sm2" data-a="role" data-v="">トップページに戻る</button>${bigBtn()}<button class="btn sm2 refresh" data-a="refresh">⟳ 更新</button></div>`;
   if (ui.role === "staff") h += `<div class="frow"><button class="btn sm2 help" data-a="help">困ったとき</button><button class="btn sm2 help ${S.pace > 5 ? "paceon" : ""}" data-a="pace">アプリが重いとき</button>${isDesk() ? `<button class="btn sm2" data-a="pickmode" data-v="table">台を選び直す</button>` : ""}</div>`;
   if (isAdmin() && testTools()) h += `<div class="frow"><button class="btn sm2 danger" data-a="reset">全部リセット（テスト用）</button></div>`;
   return h + `<div class="ver">現在のバージョン：${APP_VER}</div></footer>`;
@@ -1398,7 +1599,7 @@ function modal(){
   // ボタンが3つ以上（縦に並ぶ）ときは「やめる」をいちばん下に。2つのときは左に「やめる」
   const many = modalBtns.length > 2;
   const btns = modalBtns.slice().sort((a, b) => many ? (a.fn ? 0 : 1) - (b.fn ? 0 : 1) : (a.fn ? 1 : 0) - (b.fn ? 1 : 0));
-  return h + `<div class="ov"><div class="md"><div class="mdt">${modalText}</div><div class="mb ${btns.length > 2 ? "col2" : ""}">${btns.map(b => `<button class="btn ${b.cls}" data-a="mbtn" data-i="${modalBtns.indexOf(b)}" ${b.dis ? "disabled" : ""}>${b.label}</button>`).join("")}</div></div></div>`;
+  return h + `<div class="ov"><div class="md"><div class="mdt">${modalText}</div><div class="mb ${btns.length > 2 || btns.some(b => b.wide) ? "col2" : ""}">${btns.map(b => `<button class="btn ${b.cls}" data-a="mbtn" data-i="${modalBtns.indexOf(b)}" ${b.dis ? "disabled" : ""}>${b.label}</button>`).join("")}</div></div></div>`;
 }
 
 // 待っていた台に試合が入ったら、しばらく光らせて知らせる
@@ -1417,8 +1618,15 @@ function trackDesk(){
   if (cur != null && cur !== ui.deskSeen) ui.scrollTop = true;
   ui.deskSeen = cur;
 }
+// 手伝いになった台の担当のスマホを、手伝うクラスの画面に自動で切りかえる
+function syncHelp(){
+  if (!isStaff() || !dataReady) return;
+  if (isDesk()){ const k = S.help[ui.desk]; if (k && ui.deskKey !== k){ ui.deskKey = k; ui.deskSeenTable = undefined; saveRole(); } return; }
+  const i = ui.fixedTable;   // 「次のクラスを選ぶ」の画面を開いている間に、本部が手伝いにした
+  if (ui.desk == null && ui.step === "class" && i != null && !ui.hqPick && S.help[i]){ ui.desk = i; ui.deskKey = S.help[i]; ui.step = null; ui.fixedTable = null; ui.tab = "desk"; ui.deskSeenTable = undefined; saveRole(); }
+}
 function render(){
-  trackDesk();
+  syncHelp(); trackDesk();
   // 練習中は背景の色を変える。文字の大きさも、この端末の設定に合わせる
   document.body.classList.toggle("practice", true);
   document.body.classList.toggle("big", !!ui.big);
@@ -1624,6 +1832,8 @@ function viewClassBody(){
     const alive = ids.filter(p => !b.ent[p].out);
     h += `<div class="card"><div class="lbl">棄権の処理（残っている人）</div><div class="pcs">${alive.map(p => `<span class="pc ${b.ent[p].losses ? "l" : "w"}">${nm(p, b.k)}<button data-a="wd" data-pid="${p}" data-k="${b.k}">棄権</button></span>`).join("")}</div></div>`;
   }
+  const gone = isAdmin() ? ids.filter(p => b.ent[p].wd && b.ent[p].wdEv) : [];
+  if (gone.length) h += `<div class="card"><div class="lbl">棄権した人（まちがえたとき・やっぱり出るとき）</div><div class="pcs">${gone.map(p => `<span class="pc o">${nm(p, b.k)}<button data-a="unwd" data-pid="${p}" data-k="${b.k}">棄権を取り消す</button></span>`).join("")}</div></div>`;
   return h;
 }
 
@@ -1743,7 +1953,7 @@ function regForm(selfMode){
   const ed = !selfMode && ui.editPid && S.players[ui.editPid] ? S.players[ui.editPid] : null;
   // 試合開始のあとの修正：試合が始まっているクラスからは動かせない・移れない
   const after = ed && S.started && !ed.excluded;
-  const curBegun = a => after && (ed.en[a] || []).some(c => begun(S, c + "_" + a));
+  const curBegun = a => after && (ed.en[a] || []).some(c => begun(S, c + "_" + a) && !(ed.missed || []).includes(c + "_" + a));
   // 試合開始のあとに新しく登録する人（遅刻など）：もう始まっているクラスは選べない
   const late = S.started && (!ed || ed.excluded);
   const lockC = (a, c) => (after && (curBegun(a) || (c && begun(S, c + "_" + a)))) || (late && c && begun(S, c + "_" + a));
@@ -1765,7 +1975,8 @@ function regForm(selfMode){
     ${armRow("R", "右腕のクラス（Right Arm）")}
     ${feeNow && !ed ? `<div class="feenow">エントリー費：<b>${feeNow}</b><small>当日、受付でお支払いください（Entry fee, pay at the reception）${["L","R"].some(a => (ui["e" + a] || []).some(c => c === "S-75" || c === "C-75")) ? "<br>−75のクラスは、先に検量（体重の確認）をしてからお支払いです" : ""}</small></div>` : ""}
     ${after ? `<p class="sub">試合開始のあとは、まだ試合が始まっていないクラスにだけ移れます（薄い色のボタンは選べません）。</p>` : ""}
-    ${ed ? `<div class="mb"><button class="btn ghost" data-a="editcancel">やめる（Cancel）</button><button class="btn main" data-a="editsave">修正を保存（Save）</button></div>`
+    ${ed ? `<div class="mb"><button class="btn ghost" data-a="editcancel">やめる（Cancel）</button><button class="btn main" data-a="editsave">修正を保存（Save）</button></div>
+      ${ed.paid || (ed.weighed && needWeigh(ed)) ? `<div class="lbl" style="margin-top:18px">まちがえて押したとき</div><div class="opts">${ed.paid ? `<button class="opt" data-a="undopay" data-pid="${ui.editPid}">入金を取り消す</button>` : ""}${ed.weighed && needWeigh(ed) ? `<button class="opt" data-a="undoweigh" data-pid="${ui.editPid}">検量OKを取り消す</button>` : ""}</div>` : ""}`
          : `<button class="btn main" data-a="reg" data-self="${selfMode ? 1 : ""}">登録する（Register）</button>`}
     ${!selfMode && !S.started && !ed && testTools() ? `<button class="btn ghost" data-a="demo">テスト用の選手を入れる（人数を選べます）</button>` : ""}
   </div>`;
@@ -1795,8 +2006,9 @@ function statusBadges(pl){
   let h = "";
   if (needWeigh(pl)) h += pl.weighed ? `<span class="bdg ok">検量OK</span>` : `<span class="bdg ng">検量まだ</span>`;
   h += pl.paid ? `<span class="bdg ok">入金済み</span>` : `<span class="bdg ng">未払い ${feeOf(pl).toLocaleString()}円</span>`;
-  if (entryOK(pl)) h += `<span class="bdg done">エントリー完了</span>`;
-  if (pl.refund) h += `<span class="bdg ng">返金 ${pl.refund.toLocaleString()}円（${(pl.dropped || []).map(keyLabel).join("・")}に出ない）</span>`;
+  if (entryOK(pl) && (pl.keys.length || !(pl.missed || []).length)) h += `<span class="bdg done">エントリー完了</span>`;
+  { const n = dueOf(S, pl); if (n) h += `<span class="bdg ng">${n > 0 ? "あと" + yen(n) + "もらう" : yen(n) + "返す"}</span>`; }
+  if (pl.refund) h += `<span class="bdg ng">返金 ${pl.refund.toLocaleString()}円${(pl.dropped || []).length ? `（${pl.dropped.map(keyLabel).join("・")}に出ない）` : ""}</span>`;
   if (pl.missed && pl.missed.length) h += `<span class="bdg ng">${pl.missed.map(keyLabel).join("・")}は受付が間に合わず出場なし</span>`;
   return h;
 }
@@ -1850,7 +2062,7 @@ function viewEntry(){
     const rf = all.reduce((t, p) => t + (S.players[p].refund || 0), 0);
       h += `<div class="card"><div class="lbl">受付の状況</div>
       <div class="tot"><div><b>${done.length}</b><span>エントリー完了</span></div><div><b>${all.length - done.length}</b><span>受付まだ</span></div>
-      <div><b>${wq}</b><span>検量まだ</span></div><div><b>${paid.reduce((t, p) => t + (S.players[p].keys.length || !S.started ? feeOf(S.players[p]) : 0), 0).toLocaleString()}円</b><span>受け取った金額（${paid.length}人）${rf ? `<br>返金した ${rf.toLocaleString()}円は引いてあります` : ""}</span></div></div></div>`;
+      <div><b>${wq}</b><span>検量まだ</span></div><div><b>${paid.reduce((t, p) => t + (S.players[p].got || 0), 0).toLocaleString()}円</b><span>受け取った金額（${paid.length}人）${rf ? `<br>返金した ${rf.toLocaleString()}円は引いてあります` : ""}</span></div></div></div>`;
       return h; })();
     if (ui.recMode !== "yes") h += statusHtml;
   }
@@ -1903,7 +2115,7 @@ function viewEntry(){
 function pairInK(k){ return Object.keys(S.players).filter(p => { const pl = S.players[p]; return !(S.started && pl.excluded) && (pl.keys.includes(k) || (!S.started && entryKeys(pl.en).includes(k))); }); }
 // この人が指名戦にできるクラス（まだ試合が始まっていなくて、ほかに相手がいるクラス）
 function pairKeys(p){ const pl = S.players[p]; if (!pl || (S.started && pl.excluded)) return []; return entryKeys(pl.en).filter(k => !pairLocked(S, k) && pairInK(k).includes(p) && pairInK(k).length >= 2); }
-function pairOf(p, k){ const x = ((S.pairs && S.pairs[k]) || []).find(([a, b]) => a === p || b === p); return x ? (x[0] === p ? x[1] : x[0]) : null; }
+function pairOf(p, k){ const x = ((S.pairs && S.pairs[k]) || []).find(([a, b]) => a === p || b === p); const o = x ? (x[0] === p ? x[1] : x[0]) : null; return o && S.players[o] ? o : null; }
 function pairText(p, sel){
   const pl = S.players[p]; if (!pl) return "";
   // クラスを選んで見ているときは、そのクラスの指名戦だけ出す
@@ -1918,9 +2130,11 @@ function viewSelfEntry(){
   let h = `<div class="card center"><p class="big">出場登録（Entry）</p><p class="sub">名前とクラスを入れて「登録する」を押してください。<br>Enter your name and class, then press Register.</p></div>`;
   const mine = (ui.my || []).filter(p => S.players[p]);
   mine.slice().reverse().forEach(p => { const pl = S.players[p];
-    h += `<div class="card mycard ${entryOK(pl) ? "ok" : ""}"><div class="mynohead">受付番号（No.）</div><div class="myno">${noOf(pl)}</div>
+    const ms = pl.missed || [], okp = entryOK(pl) && (pl.keys.length || !ms.length);
+    h += `<div class="card mycard ${okp ? "ok" : ""}"><div class="mynohead">受付番号（No.）</div><div class="myno">${noOf(pl)}</div>
       <div class="myname">${rubyName(pl, true)} さん</div><div class="sub center">${esc(entryText(pl))}</div>
-      ${entryOK(pl) ? `<div class="mystat ok">エントリー完了 ✓<small>Entry completed</small></div>`
+      ${ms.length ? `<div class="mystat">${ms.map(k => esc(keyLabel(k))).join("・")} は、もう試合が始まっていたので出られません${dueOf(S, pl) ? "。受付に来てください" : ""}<small>This class has already started.${dueOf(S, pl) ? " Please come to the reception." : ""}</small></div>` : ""}
+      ${okp ? `<div class="mystat ok">エントリー完了 ✓<small>Entry completed</small></div>` : entryOK(pl) ? ""
         : needWeigh(pl) && !pl.weighed
           ? `<div class="mystat">まず「検量の受付」に並んで、体重の確認をしてください<small>Please go to the weigh-in first.</small></div>
              <div class="sub center" style="margin-top:8px">検量のあとに、エントリー費（${handOf(pl)} ${feeOf(pl).toLocaleString()}円）をお支払いいただきます</div>`
@@ -2046,9 +2260,10 @@ function act(a, d){
       const hm = () => { const d = new Date(); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
       if (!online) return warn("ネットにつながっていません。つながったら自動で最新になります");
       if (mode === "gas"){
-        const before = ui.lastSync || 0;
-        toast("更新しています…");
-        poll().then(() => { flush(); ui.lastSync > before ? toast(hm() + " 最新の状態です") : warn("更新できませんでした。電波のよいところでもう一度押してください"); });
+        if (ui.refreshing) return;
+        ui.refreshing = true; toast("更新しています…");
+        // 自動の更新がちょうど動いているときは、それが終わるのを待つ（電波が良いのに「できませんでした」と出さない）
+        freshPoll(20000).then(ok => { ui.refreshing = false; flush(); ok ? toast(hm() + " 最新の状態です") : warn("更新できませんでした。電波のよいところでもう一度押してください"); });
         return;
       }
       ui.lastHtml = ""; render(); return toast(hm() + " 最新の状態です");
@@ -2111,20 +2326,23 @@ function act(a, d){
       const i = +d.v, ks = helpKeys(S, i);
       if (!ks.length) return warn("手伝えるクラスがありません");
       const where = k => { const j = S.tableKey.findIndex((x, n) => n !== i && x === k && !S.help[n]); return j >= 0 ? TNAME[j] : TNAME[S.claim.indexOf(k)]; };
-      return choose(`<b>${TNAME[i]}</b>で、どの台を手伝いますか？<br><small>手伝う台と同じクラスを、${TNAME[i]}でも進めます。次の試合は、空いた台から順に入ります。<br>そのクラスの予選が終わると、手伝いも自動で終わります。</small>`,
-        ks.map(k => ({ label: where(k) + "（" + esc(keyLabel(k)) + "）", cls: "ghost", fn: () => { push({ type: "help", table: i, k }); toast(TNAME[i] + "で" + where(k) + "を手伝います"); } })));
+      return choose(`<b>${TNAME[i]}</b>で、どの台を手伝いますか？<br><small>手伝う台と同じクラスを、${TNAME[i]}でも進めます。次の試合は、空いた台から順に入ります。<br>${TNAME[i]}の担当の人のスマホにも、自動で試合が出ます。<br>そのクラスの予選が終わると、手伝いも自動で終わります。</small>`,
+        ks.map(k => ({ label: where(k) + "（" + esc(keyLabel(k)) + "）", cls: "ghost", fn: () => withNet("手伝いを始められません", "", () => { if (!helpKeys(S, i).includes(k)) return warn("手伝えるクラスが変わりました。もう一度選んでください"); push({ type: "help", table: i, k }); toast(TNAME[i] + "で" + where(k) + "を手伝います"); }) })));
     }
     case "unhelp": { const i = +d.v; return ask(`<b>${TNAME[i]}</b>の手伝いをやめますか？<br><small>${S.tables[i] != null ? "いまの試合は、そのまま最後までやって結果を入れてください。そのあとは、この台に次の試合は入りません。" : "この台には、次の試合は入らなくなります。"}</small>`, "手伝いをやめる", () => { push({ type: "unhelp", table: i }); toast("手伝いをやめました"); }); }
     case "pickcls": {
       ui.pendKey = d.v;
       if (ui.fixedTable != null) return confirmClaim(d.v, ui.fixedTable);
+      // 1つのクラスを2つ以上の台で進めているときは、どの台の担当かを聞く
+      const on = TNAME.map((_, i) => i).filter(i => i < S.ntab && (S.tableKey[i] === d.v || S.claim[i] === d.v || S.help[i] === d.v));
+      if (on.length > 1) return choose(`<b>${esc(keyLabel(d.v))}</b> は、${on.length}つの台で進めています。<br>どの台の担当ですか？`, on.map(i => ({ label: TNAME[i] + (S.help[i] === d.v ? "（手伝い）" : ""), cls: "main", fn: () => confirmClaim(d.v, i) })));
       const where = S.claim.indexOf(d.v) >= 0 ? S.claim.indexOf(d.v) : S.tableKey.indexOf(d.v);
       if (where >= 0) return confirmClaim(d.v, where);
       ui.step = "table"; window.scrollTo(0, 0); break;
     }
     case "picktbl": return confirmClaim(ui.pendKey, +d.v);
-    case "warnclose": warnText = ""; return render();
-    case "mbtn": { const b = modalBtns && modalBtns[+d.i]; modalBtns = null; render(); if (b && b.fn) b.fn(); return; }
+    case "warnclose": if (Date.now() - (ui.warnAt || 0) < TAP_WAIT) return; warnText = ""; return render();
+    case "mbtn": { if (Date.now() - (ui.modalAt || 0) < TAP_WAIT) return; const b = modalBtns && modalBtns[+d.i]; modalBtns = null; render(); if (b && b.fn) b.fn(); return; }
     case "reg": {
       const g = id => { const el = document.getElementById(id); return (el ? el.value : "").trim(); };
       const p = { last: g("f_last"), first: g("f_first"), kLast: g("f_klast"), kFirst: g("f_kfirst"), dojo: g("f_dojo") };
@@ -2185,13 +2403,19 @@ function act(a, d){
         push(Object.assign({ type: "edit", pid, last, first, kLast, kFirst, dojo }, changed ? { entries } : {}));
         ui.editPid = null; ui.f = {}; ui.eL = null; ui.eR = null; ui.skipCapture = true; toast("修正しました");
         // 検量で体重オーバー →「クラスを選び直す」から来たときは、続けてお支払いへ
-        if (ui.payAfterEdit === pid){ ui.payAfterEdit = null; setTimeout(() => startPay(pid), 50); }
+        if (ui.payAfterEdit === pid && !pl.paid){ ui.payAfterEdit = null; setTimeout(() => startPay(pid), 50); }
+        else { ui.payAfterEdit = null; setTimeout(() => askDue(pid), 50); }
       };
-      const base = `<b>${esc(last + (first ? " " + first : ""))}</b> さんの登録を修正します。${cls}`;
+      const newFee = feeOf({ en: entries, missed: pl.missed }), diff = changed && pl.paid ? newFee - (pl.got || 0) : 0;
+      const base = `<b>${esc(last + (first ? " " + first : ""))}</b> さんの登録を修正します。${cls}` + (diff ? `<br><br><b class="red">エントリー費が ${yen(newFee)} になります（${diff > 0 ? "あと" + yen(diff) + "もらう" : yen(diff) + "返す"}）。</b>` : "");
       if (newLight.length) return choose(base + `<br><br><b class="red">${newLight.join("・")} に入るので、検量（体重の確認）が必要です。</b><br>検量はパスしましたか？`, [{ label: "はい、パスしました", cls: "main", fn: doSave }]);
       return ask(base + "<br>よろしいですか？", "修正する", doSave);
     }
-    case "del": return ask("「" + nm(d.pid) + "」の登録を削除しますか？", "削除する", () => push({ type: "remove", pid: d.pid }));
+    case "del": { const g = (S.players[d.pid] || {}).got || 0; return ask("「" + nm(d.pid) + "」の登録を削除しますか？" + (g ? `<br><br><b class="red">入金済みです。${yen(g)}を返してください。</b>` : ""), g ? "返金して削除する" : "削除する", () => push({ type: "remove", pid: d.pid })); }
+    case "lateedit": ui.tab = "entry"; ui.recMode = null; return act("edit", { pid: d.pid, toArm: 1 });
+    case "settle": { const pl = S.players[d.pid]; if (!pl) return; const n = +d.n; return ask(`<b>${rubyName(pl, true)}</b> さん<br><b class="big2">${yen(n)}</b>を${n > 0 ? "もらいましたか" : "返しましたか"}？`, n > 0 ? "もらいました" : "返しました", () => settle(d.pid, n)); }
+    case "undopay": return askUndo(d.pid);
+    case "undoweigh": return askUndo(d.pid, true);
     case "demo": {
       if (!testTools()) return;
       // 人数を選んでから入れる
@@ -2246,17 +2470,25 @@ function act(a, d){
         [3, 4].map(n => ({ label: n + "台（" + TNAME.slice(0, n).join("・") + "）", cls: "main", fn: () => step2(n) })));
       const step2 = n => choose(`<b>セミファイナルを分けますか？</b><br><small>分ける：全クラスの予選のあとに全階級のセミファイナル、そのあと決勝<br>分けない：今までどおり（敗者復活戦の決勝も予選の中でやる）</small><br><br><small>試合が押してきたら、試合の途中でも「分けない」に変えられます。</small>`,
         [{ label: "分けない", cls: "main", fn: () => step3(n, false) }, { label: "分ける", cls: "main", fn: () => step3(n, true) }]);
-      const step3 = (n, semi) => ask(`この内容で試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${n}台</b>（${TNAME.slice(0, n).join("・")}）<br>セミファイナル：<b>${semi ? "分ける" : "分けない"}</b>${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}`, "試合開始", () => {
+      const step3 = (n, semi) => ask(`この内容で試合を始めますか？<br><br>エントリー完了：<b>${ok}人</b><br>使う台：<b>${n}台</b>（${TNAME.slice(0, n).join("・")}）<br>セミファイナル：<b>${semi ? "分ける" : "分けない"}</b>${solo.length ? `<br><b class="red">1人だけのクラス：${solo.map(keyLabel).join("・")}</b><br><small>試合開始のあと、画面の上に相談のお知らせが出ます。</small>` : ""}`, "試合開始", () => withNet("試合を始められません", "", () => {
         ui.tab = "match";
+        if (S.started) return warn("ほかのスマホで、もう試合が始まっています");
         if (S.ntab !== n) push({ type: "tables", n });
         if (!!S.semi !== semi) push({ type: "semi", on: semi });
         push({ type: "start" });
-      });
+      }));
       return step1();
     }
     case "pick": {
       const m = S.m[+d.mid]; if (!m || !canInput(m)) return;
-      return ask(`<b>${nm(d.w, m.k)}</b> さんの勝ちで確定しますか？<br><small>${esc(keyLabel(m.k))}・${POOL[m.pool]}</small>`, "確定", () => push({ type: "result", mid: m.id, w: d.w, a: m.a, b: m.b }));
+      const sw = evs.filter(e => e.type === "withdraw" && e.k === m.k).map(e => e.id);   // いま知っている棄権（placeBeforeWd で使う）
+      return ask(`<b>${nm(d.w, m.k)}</b> さんの勝ちで確定しますか？<br><small>${esc(keyLabel(m.k))}・${POOL[m.pool]}</small>`, "確定", () => push({ type: "result", mid: m.id, w: d.w, a: m.a, b: m.b, k: m.k, pool: m.pool, rd: m.rd, tb: m.table, sw }));
+    }
+    case "unwd": {
+      const e = S.br[d.k] && S.br[d.k].ent[d.pid]; if (!e || !e.wdEv) return;
+      const lost = S.applied - replay(evs.concat([{ id: "zz_test", t: lastT + 1, type: "unwd", target: e.wdEv }])).applied;
+      return ask(`<b>${nm(d.pid, d.k)}</b> さんの「${esc(keyLabel(d.k))}」の棄権を取り消しますか？<br><small>棄権を押す前の状態に戻って、また試合に出られます。</small>` + (lost > 0
+        ? `<br><br><b class="red">このクラスで、棄権のあとに入力した ${lost} 試合がやり直しになります。</b><br><small>ほかのクラスの結果は変わりません。</small>` : ""), "棄権を取り消す", () => { push({ type: "unwd", target: e.wdEv, pid: d.pid, k: d.k }); toast("棄権を取り消しました"); });
     }
     case "wd": return ask(`<b>${nm(d.pid)}</b> さんを「${esc(keyLabel(d.k))}」から棄権にしますか？<br><small>試合中・試合待ちなら相手の勝ちになります。</small>`, "棄権にする", () => push({ type: "withdraw", pid: d.pid, k: d.k }));
     case "finals": {
@@ -2347,8 +2579,10 @@ function startLocal(){ mode = "local"; loadLocal(); recompute(); dataReady = tru
     openFromQR();
     // 運営は2.5秒ごと、見る人は S.pace 秒ごと（最初は5秒）に新しい記録を見に行く（画面を閉じているときは休む）
     let tick = 0;
-    setInterval(() => { tick++; if (document.visibilityState === "hidden") return; if (ui.role === "staff" || tick % Math.round(S.pace / 2.5) === 0) poll(); }, 2500);
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") poll(); });
+    let wasStale = false;
+    setInterval(() => { tick++; if (document.visibilityState === "hidden") return;
+      const st = staleNow(); if (st !== wasStale){ wasStale = st; render(); } if (ui.role === "staff" || tick % Math.round(S.pace / 2.5) === 0) poll(); }, 2500);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible"){ shownAt = Date.now(); poll(); } });
     return;
   }
   startLocal();
